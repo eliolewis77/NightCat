@@ -206,6 +206,15 @@ public struct StateSync: Equatable {
         return MutationToken(mutation: mutations)
     }
 
+    /// The current mutation generation. A pipeline that must split one decision
+    /// across several async steps (background pmset reads feeding back to the
+    /// main actor) snapshots this at entry and re-checks it before each step:
+    /// any change means something else claimed a mutation meanwhile, and the
+    /// stale pipeline must abandon silently — the last user action wins.
+    public var mutationGeneration: UInt64 {
+        mutations
+    }
+
     /// A read applies only if it's the newest read issued *and* nothing has
     /// mutated the state since it went out.
     public func shouldApply(_ token: ReadToken) -> Bool {

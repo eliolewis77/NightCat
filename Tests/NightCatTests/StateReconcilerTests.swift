@@ -132,6 +132,18 @@ final class StateReconcilerTests: XCTestCase {
         XCTAssertFalse(sync.shouldApply(write))
     }
 
+    /// The async enable pipeline snapshots `mutationGeneration` at entry and
+    /// re-checks it at every step: reads must not move it, any mutation must,
+    /// and a snapshot that no longer matches means the stale pipeline abandons.
+    func testMutationGenerationTracksMutationsNotReads() {
+        var sync = StateSync()
+        let entry = sync.mutationGeneration
+        _ = sync.beginRead()
+        XCTAssertEqual(sync.mutationGeneration, entry, "a read must not invalidate an async pipeline")
+        sync.beginMutation()
+        XCTAssertNotEqual(sync.mutationGeneration, entry, "a mutation must invalidate it")
+    }
+
     // MARK: Notice lifecycle
 
     /// The regression test for external-enable followed by a low-battery pause:

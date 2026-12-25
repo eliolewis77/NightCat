@@ -508,9 +508,23 @@ final class AppState: ObservableObject {
     /// Auto-disable keep-awake if current conditions violate the safety policy.
     /// Applies to every tier: a hot Mac or a dying battery is a reason to stop
     /// holding the machine awake however the holding is done.
+    ///
+    /// The reading is async — one `pmset -g batt` spawn off the main thread —
+    /// and lands in `evaluateSafety(battery:)`, which the tick also calls
+    /// directly with the sample `applyBatterySample` already took.
     func evaluateSafety() {
         guard isActive else { return }
-        let info = battery.read()
+        battery.readAsync { [weak self] info in
+            Task { @MainActor [weak self] in
+                self?.evaluateSafety(battery: info)
+            }
+        }
+    }
+
+    /// The decision half, decoupled from the reading so a tick can feed it the
+    /// sample it already has instead of spawning a second `pmset`.
+    private func evaluateSafety(battery info: BatteryInfo) {
+        guard isActive else { return }
         if let reason = SafetyEvaluator.reasonToDisable(battery: info,
                                                         thermalSerious: thermalSerious(),
                                                         settings: settings) {
@@ -733,21 +747,25 @@ final class AppState: ObservableObject {
     /// by routing it through root — and an unknown stays an unknown.
     func refreshState() {
         let token = sync.beginRead()
-        let reading = power.readPowerState()
-        applyObserved(reading.observed, token)
-        // 熄屏阻止者透明化:同一份 pmset -g 里顺带解析,不新增进程。
-        // 合盖期我们自己持有的断言也会被点名——那不是第三方,过滤掉。
-        let own = ProcessInfo.processInfo.processName
-        let blocker = PowerParsers.displaySleepPreventer(pmsetG: reading.schedOutput)
-            .map { raw in
-                raw.components(separatedBy: ", ")
-                    .filter { $0.caseInsensitiveCompare(own) != .orderedSame }
-                    .joined(separator: ", ")
-            } ?? ""
-        // Same-value @Published writes still fire objectWillChange, and this
-        // runs on every 30-second tick — only write on an actual flip.
-        if displaySleepBlocker != blocker {
-            displaySleepBlocker = blocker
+        power.readPowerStateAsync { [weak self] observed, schedOutput in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.applyObserved(observed, token)
+                // 熄屏阻止者透明化:同一份 pmset -g 里顺带解析,不新增进程。
+                // 合盖期我们自己持有的断言也会被点名——那不是第三方,过滤掉。
+                let own = ProcessInfo.processInfo.processName
+                let blocker = PowerParsers.displaySleepPreventer(pmsetG: schedOutput)
+                    .map { raw in
+                        raw.components(separatedBy: ", ")
+                            .filter { $0.caseInsensitiveCompare(own) != .orderedSame }
+                            .joined(separator: ", ")
+                    } ?? ""
+                // Same-value @Published writes still fire objectWillChange, and this
+                // runs on every 30-second tick — only write on an actual flip.
+                if self.displaySleepBlocker != blocker {
+                    self.displaySleepBlocker = blocker
+                }
+            }
         }
     }
 
@@ -996,34 +1014,83 @@ final class AppState: ObservableObject {
                     landingMode: KeepAwakeMode? = nil) {
         let land = landingMode ?? (target ? .lidClosed : .off)
         if StateReconciler.clearsExternalNotice(origin) { externalNotice = nil }
-        // Refuse to enable if it would immediately violate the safety policy.
-        // Returns before claiming a mutation, so nothing in flight is disturbed —
-        // which is exactly why a caller correcting an outstanding write must pass
-        // the conditions it decided from: a refusal here supersedes nothing.
-        if target {
-            let checked = conditions ?? SafetySnapshot(battery: battery.read(),
-                                                       thermalSerious: thermalSerious())
-            if let blocker = SafetyEvaluator.reasonToDisable(battery: checked.battery,
-                                                             thermalSerious: checked.thermalSerious,
-                                                             settings: settings) {
-                lastError = blocker.localizedMessage()
-                if origin == .user {
-                    presentFailureAlert(target: target, message: blocker.localizedBlockedMessage())
-                }
-                return
-            }
-            // About to write 1: snapshot the flag for the exit restore (SPEC
-            // §9). `capture` returns nil when it already reads 1 — someone
-            // else's session — which also voids any earlier baseline of ours.
-            // A failed read captures as false: same value the crash-path
-            // watchdog would restore anyway, so it errs no harder than the
-            // safety net already does.
-            let observed = power.isSleepDisabled()
-            exitBaseline = ExitRestore.capture(current: observed ?? false)
+        let generation = sync.mutationGeneration
+        guard target else {
+            performWrite(target: false, note: note, origin: origin, landingMode: land)
+            return
         }
-        let resultMessage = note
+        beginEnable(target: target, note: note, origin: origin,
+                    conditions: conditions, landingMode: land, generation: generation)
+    }
 
-        // A new write supersedes any older one, along with its pending verification.
+    /// The enable gate's reading half, split out of `setEnabled` so the fresh
+    /// samples the safety policy needs are taken off the main thread. A user
+    /// click used to sit through two synchronous `pmset` spawns here (battery
+    /// + flag); the decision itself is unchanged.
+    ///
+    /// `generation` is the mutation count at entry, re-checked at every async
+    /// step: the pipeline spans several background reads, and if anything else
+    /// claimed a mutation meanwhile (a newer click, safety, the schedule), the
+    /// stale enable must abandon silently — the last user action wins.
+    private func beginEnable(target: Bool, note: String?, origin: SetOrigin,
+                             conditions: SafetySnapshot?, landingMode: KeepAwakeMode,
+                             generation: UInt64) {
+        if let checked = conditions {
+            concludeEnable(checked, target: target, note: note,
+                           origin: origin, landingMode: landingMode, generation: generation)
+            return
+        }
+        battery.readAsync { [weak self] info in
+            Task { @MainActor [weak self] in
+                guard let self, generation == self.sync.mutationGeneration else { return }
+                let checked = SafetySnapshot(battery: info, thermalSerious: self.thermalSerious())
+                self.concludeEnable(checked, target: target, note: note,
+                                    origin: origin, landingMode: landingMode,
+                                    generation: generation)
+            }
+        }
+    }
+
+    /// The enable gate's decision half. Refuses to enable if it would
+    /// immediately violate the safety policy — returns before claiming a
+    /// mutation, so nothing in flight is disturbed, which is exactly why a
+    /// caller correcting an outstanding write must pass the conditions it
+    /// decided from: a refusal here supersedes nothing.
+    private func concludeEnable(_ checked: SafetySnapshot, target: Bool, note: String?,
+                                origin: SetOrigin, landingMode: KeepAwakeMode,
+                                generation: UInt64) {
+        guard generation == sync.mutationGeneration else { return }
+        if let blocker = SafetyEvaluator.reasonToDisable(battery: checked.battery,
+                                                         thermalSerious: checked.thermalSerious,
+                                                         settings: settings) {
+            lastError = blocker.localizedMessage()
+            if origin == .user {
+                presentFailureAlert(target: target, message: blocker.localizedBlockedMessage())
+            }
+            return
+        }
+        // About to write 1: snapshot the flag for the exit restore (SPEC
+        // §9). `capture` returns nil when it already reads 1 — someone
+        // else's session — which also voids any earlier baseline of ours.
+        // A failed read captures as false: same value the crash-path
+        // watchdog would restore anyway, so it errs no harder than the
+        // safety net already does. The read is async like every other
+        // `pmset` spawn — the write only starts once it lands.
+        power.readPowerStateAsync { [weak self] observed, _ in
+            Task { @MainActor [weak self] in
+                guard let self, generation == self.sync.mutationGeneration else { return }
+                self.exitBaseline = ExitRestore.capture(current: observed ?? false)
+                self.performWrite(target: target, note: note,
+                                  origin: origin, landingMode: landingMode)
+            }
+        }
+    }
+
+    /// The write itself. A new write supersedes any older one, along with its
+    /// pending verification.
+    private func performWrite(target: Bool, note: String?, origin: SetOrigin,
+                              landingMode: KeepAwakeMode) {
+        let resultMessage = note
         pendingVerification = nil
         verificationNotice = nil
         let token = sync.beginMutation()
@@ -1032,14 +1099,14 @@ final class AppState: ObservableObject {
             helper.setKeepAwake(target) { [weak self] ok, err in
                 guard let self, self.sync.shouldApply(token) else { return }   // superseded write
                 if ok {
-                    self.mode = land
+                    self.mode = landingMode
                     self.lastError = resultMessage
-                    self.keepAwakeStartedAt = land == .lidClosed ? Date() : nil
+                    self.keepAwakeStartedAt = landingMode == .lidClosed ? Date() : nil
                     self.manageHeartbeat()
-                    self.updateAutoOff(for: land != .off)
-                    self.scheduleDirector.noteWrite(origin: origin, landedActive: land != .off)
+                    self.updateAutoOff(for: landingMode != .off)
+                    self.scheduleDirector.noteWrite(origin: origin, landedActive: landingMode != .off)
                     self.refreshScheduleStatus()
-                    if land == .lidClosed { self.updateLidDisplaySleepPolling() }
+                    if landingMode == .lidClosed { self.updateLidDisplaySleepPolling() }
                     // Deliberately not `hasConfirmedState`: the helper's success
                     // reply is a claim about the flag, not a reading of it.
                     self.pendingVerification = PendingVerification(target: target)
@@ -1055,7 +1122,7 @@ final class AppState: ObservableObject {
                     self.lastError = message
                     if origin == .user {
                         self.writeViaAdminPrompt(target: target, note: resultMessage,
-                                                 landingMode: land, origin: origin, token: token)
+                                                 landingMode: landingMode, origin: origin, token: token)
                     } else {
                         self.recoverStateAfterFailedWrite()
                     }
@@ -1063,7 +1130,7 @@ final class AppState: ObservableObject {
             }
         } else {
             writeViaAdminPrompt(target: target, note: resultMessage,
-                                landingMode: land, origin: origin, token: token)
+                                landingMode: landingMode, origin: origin, token: token)
         }
     }
 
@@ -1127,12 +1194,18 @@ final class AppState: ObservableObject {
     }
 
     /// The write reported success — read the flag back to see whether it landed.
+    /// The read is async: this sits directly on the user's click path (the write
+    /// completion), and a synchronous `pmset -g` spawn here froze the popover on
+    /// every tier switch, worst on a long-running, loaded machine.
     private func verifySetApplied(target: Bool) {
         let token = sync.beginRead()
-        let observed = power.isSleepDisabled()
-        guard sync.shouldApply(token) else { return }
-        applyVerification(StateReconciler.verifyAfterSet(target: target, observed: observed),
-                          target: target)
+        power.readPowerStateAsync { [weak self] observed, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.sync.shouldApply(token) else { return }
+                self.applyVerification(StateReconciler.verifyAfterSet(target: target, observed: observed),
+                                       target: target)
+            }
+        }
     }
 
     /// Verification never writes to `lastError`: it keeps its own channel so
@@ -1295,19 +1368,19 @@ final class AppState: ObservableObject {
             guard helperInstalled else { break }
             // Activation gate first: on a refused window (battery, heat) the
             // user gets the real reason, not a success notification for a
-            // write that never happened.
-            let conditions = SafetySnapshot(battery: battery.read(),
-                                            thermalSerious: thermalSerious())
-            if let blocker = SafetyEvaluator.reasonToBlockActivation(
-                battery: conditions.battery,
-                thermalSerious: conditions.thermalSerious,
-                settings: settings) {
-                lastError = blocker.localizedBlockedMessage()
-                break
+            // write that never happened. Reading async like every other pmset
+            // sample; the gate only fires on window edges, but it still has
+            // no business on the main thread, and a user action landing
+            // during the read supersedes this enable via the generation
+            // check below.
+            let generation = sync.mutationGeneration
+            battery.readAsync { [weak self] info in
+                Task { @MainActor [weak self] in
+                    guard let self, generation == self.sync.mutationGeneration else { return }
+                    self.concludeScheduleWindowStart(SafetySnapshot(
+                        battery: info, thermalSerious: self.thermalSerious()))
+                }
             }
-            setMode(.lidClosed, origin: .schedule, conditions: conditions)
-            AppNotifier.post(NSLocalizedString("日程窗口开始，合盖保持唤醒已开启。",
-                                              comment: "schedule enable"))
         case .disableLid:
             guard mode == .lidClosed else { break }
             setMode(.off,
@@ -1316,6 +1389,20 @@ final class AppState: ObservableObject {
             AppNotifier.post(NSLocalizedString("日程窗口结束，保持唤醒已关闭。",
                                               comment: "schedule end"))
         }
+    }
+
+    /// The activation gate's decision half, fed the async battery sample.
+    private func concludeScheduleWindowStart(_ conditions: SafetySnapshot) {
+        if let blocker = SafetyEvaluator.reasonToBlockActivation(
+            battery: conditions.battery,
+            thermalSerious: conditions.thermalSerious,
+            settings: settings) {
+            lastError = blocker.localizedBlockedMessage()
+            return
+        }
+        setMode(.lidClosed, origin: .schedule, conditions: conditions)
+        AppNotifier.post(NSLocalizedString("日程窗口开始，合盖保持唤醒已开启。",
+                                          comment: "schedule enable"))
     }
 
     private func persistHandledWindowStartIfNeeded() {
@@ -1630,10 +1717,6 @@ final class AppState: ObservableObject {
         // Reconcile with the real flag every tick, not only while enabled:
         // polling only when we think it's on would structurally miss the case
         // where it was turned on behind our back.
-        refreshState()
-        refreshBattery()
-        evaluateSafety()
-        reconcileWakeBelief(with: power.readSched())
         scheduleTick()
         updateLidDisplaySleepPolling()
         checkLidDisplaySleepInactivity()
@@ -1643,6 +1726,29 @@ final class AppState: ObservableObject {
         // Fallback resample: DHCP renewals that keep the same route don't move
         // the path and would otherwise never re-trigger a sample.
         networkMonitor.refreshNow()
+        // Every pmset read below runs off the main thread (a synchronous spawn
+        // here froze the popover once per tick, worst on a loaded machine);
+        // results land back on the actor through the token discipline. One
+        // battery sample feeds both the panel rows and the safety check.
+        battery.readAsync { [weak self] info in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.applyBatterySample(info)
+                self.evaluateSafety(battery: info)
+            }
+        }
+        refreshState()
+        // A wake register/cancel landing while this read is out supersedes it:
+        // reconciling against the older sched output would wipe a belief the
+        // write just established and re-arm redundantly. The next tick
+        // re-reads.
+        let wakeGeneration = sync.mutationGeneration
+        power.readSchedAsync { [weak self] sched in
+            Task { @MainActor [weak self] in
+                guard let self, wakeGeneration == self.sync.mutationGeneration else { return }
+                self.reconcileWakeBelief(with: sched)
+            }
+        }
     }
 
     /// Both exits rest a week: × says "not now", 购买 says "on it" — either
@@ -1711,7 +1817,17 @@ final class AppState: ObservableObject {
     }
 
     func refreshBattery() {
-        let info = battery.read()
+        battery.readAsync { [weak self] info in
+            Task { @MainActor [weak self] in
+                self?.applyBatterySample(info)
+            }
+        }
+    }
+
+    /// Publish one battery sample and run the charger-out edge check. Split
+    /// from the reading so the tick can take one `pmset -g batt` spawn and
+    /// feed both this and the safety check.
+    private func applyBatterySample(_ info: BatteryInfo) {
         let wasOnAC = lastBatteryOnAC
         batteryPercent = info.percent
         batteryOnAC = info.onAC

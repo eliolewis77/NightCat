@@ -26,6 +26,30 @@ final class PowerManager {
         readPowerState().observed
     }
 
+    /// Serial background queue for `pmset` reads. One spawn costs tens of
+    /// milliseconds on a healthy machine and far more under load — the state
+    /// discipline polls the flag, battery and wake schedule on every 30-second
+    /// tick, and a synchronous spawn on the main actor freezes the popover
+    /// (and any mode switch landing on the same runloop turn) for each one.
+    private let readQueue = DispatchQueue(label: "com.eliokit.nightcat.power.reads",
+                                          qos: .utility)
+
+    /// `readPowerState()` off the main thread. Delivered on `readQueue`;
+    /// callers hop back to the main actor themselves.
+    func readPowerStateAsync(completion: @escaping (_ observed: Bool?, _ schedOutput: String) -> Void) {
+        readQueue.async {
+            let reading = self.readPowerState()
+            completion(reading.observed, reading.schedOutput)
+        }
+    }
+
+    /// `readSched()` off the main thread, same contract as `readPowerStateAsync`.
+    func readSchedAsync(completion: @escaping (String) -> Void) {
+        readQueue.async {
+            completion(self.readSched())
+        }
+    }
+
     /// Hold (or release) a `PreventUserIdleDisplaySleep` activity. While held,
     /// the system's own display idle timer cannot sleep the panel — used while
     /// the lid tier runs with the lid closed, so display sleep policy belongs
