@@ -55,9 +55,11 @@ public enum NightCatHelper {
     }
 
     /// What the helper's `version()` reports: the protocol generation this
-    /// binary implements. Bump in lockstep with
-    /// `RepeatingWake.minimumHelperVersion` when a capability is added — the
-    /// daemon self-reports this; the app gates on the minimum.
+    /// binary implements. Bump whenever a capability is added — the daemon
+    /// self-reports this, and the app gates each new selector on its own
+    /// capability-specific minimum (`RepeatingWake.minimumHelperVersion`,
+    /// `LockSchedule.minimumHelperVersion`), so an old helper keeps every
+    /// capability it actually has.
     public static let protocolVersion = "0.3.0"
 
     /// Code signing requirement the helper demands of anything connecting to it.

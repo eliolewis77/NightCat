@@ -72,9 +72,10 @@ final class HelperService: NSObject, NightCatHelperProtocol {
 
     func version(withReply reply: @escaping (String) -> Void) {
         // The daemon is bundle-less, so a Shared constant is the only single
-        // source of truth for "what does this helper implement". Must move in
-        // lockstep with `RepeatingWake.minimumHelperVersion` when a capability
-        // is added — see the discipline note there.
+        // source of truth for "what does this helper implement". Bump when a
+        // capability is added; each capability's caller gates on its own
+        // minimum (`RepeatingWake` / `LockSchedule`), so older helpers keep
+        // working for what they do implement.
         reply(NightCatHelper.protocolVersion)
     }
 

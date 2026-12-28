@@ -316,11 +316,21 @@ final class AppState: ObservableObject {
     /// baseline) — the dedup that keeps the tick from rewriting every 30
     /// seconds and from fighting a timer the user changed by hand.
     private var lockAppliedMinutes: Int?
+    /// Single-flight for lock writes: one `pmset` write at a time; a change
+    /// landing mid-flight replays once the current write settles, so a
+    /// DatePicker drag converges on the final value instead of spawning a
+    /// root `pmset` per step.
+    private var lockWriteInFlight = false
+    private var lockWritePendingMinutes: Int?
+    /// Bumped on every feature-toggle flip, invalidating any baseline
+    /// capture still in flight — a capture from before an off→on cycle must
+    /// never land as the new baseline.
+    private var lockCaptureGeneration = 0
     /// The timer the system held before the lock schedule first wrote it
     /// (persisted): what「时段结束/功能关闭」restores to.
     private var lockBaselineMinutes: Int?
     /// The system's current display-off timer as last read (`pmset -g`), so
-    /// enabling the feature can capture the baseline. nil = unknown.
+    /// the tick can backfill a still-missing baseline. nil = unknown.
     private var observedDisplaySleepMinutes: Int?
 
     init() {
@@ -1687,8 +1697,9 @@ final class AppState: ObservableObject {
         guard on != lockScheduleEnabled else { return }
         lockScheduleEnabled = on
         store.saveLockScheduleEnabled(on)
+        lockCaptureGeneration += 1
         if on {
-            captureLockBaselineThenSync()
+            captureLockBaseline()
         } else {
             syncLockSchedule()
         }
@@ -1708,8 +1719,13 @@ final class AppState: ObservableObject {
         setLockRules(lockScheduleRules + [.default])
     }
 
-    func removeLockRule(_ rule: LockScheduleRule) {
-        setLockRules(lockScheduleRules.filter { $0 != rule })
+    /// Delete one row. By index, not by value: two identical rows are legal
+    /// (add twice), and a value filter would delete them together.
+    func removeLockRule(at index: Int) {
+        var rules = lockScheduleRules
+        guard rules.indices.contains(index) else { return }
+        rules.remove(at: index)
+        setLockRules(rules)
     }
 
     /// One lock-schedule beat (the tick calls this; so do the setters).
@@ -1721,6 +1737,7 @@ final class AppState: ObservableObject {
     /// their edit every 30 seconds. Outside every segment (or with the
     /// feature off) the target is the captured baseline.
     private func syncLockSchedule() {
+        backfillLockBaselineIfPossible()
         let desired = LockSchedule.desiredLockMinutes(rules: lockScheduleRules,
                                                       enabled: lockScheduleEnabled,
                                                       now: Date())
@@ -1730,30 +1747,64 @@ final class AppState: ObservableObject {
         writeLockMinutes(target)
     }
 
-    /// The baseline is the timer the system held before the schedule first
-    /// wrote it. Captured from the most recent `pmset -g` read; if none has
-    /// landed yet (the toggle flipped within the first 30 seconds of a
-    /// launch), one dedicated read is issued. The sync runs either way —
-    /// without a baseline, unmatched time simply holds off until the read
-    /// lands and the next tick retries.
-    private func captureLockBaselineThenSync() {
-        if let observed = observedDisplaySleepMinutes {
-            storeLockBaseline(observed)
-            syncLockSchedule()
-            return
-        }
-        let generation = sync.mutationGeneration
+    /// Baseline backfill: while the feature is on but no baseline exists
+    /// (the enable-time read failed, or was superseded by a mutation), the
+    /// tick stores the latest observed timer. `lockAppliedMinutes == nil` is
+    /// the anti-poisoning key — once we have written a lock value, the
+    /// cached reading no longer represents the user's original timer, so
+    /// backfilling must never run past that point.
+    private func backfillLockBaselineIfPossible() {
+        guard lockScheduleEnabled,
+              lockBaselineMinutes == nil,
+              lockAppliedMinutes == nil,
+              !lockWriteInFlight,
+              let observed = observedDisplaySleepMinutes,
+              LockSchedule.baselineDomain.contains(observed)
+        else { return }
+        storeLockBaseline(observed)
+    }
+
+    /// Enable must read the timer *fresh* from the system, never from the
+    /// cached `observedDisplaySleepMinutes`: the off-path restore write is
+    /// async, so for up to one tick after a disable the cache still holds
+    /// the lock value — a cache-based fast path would store that as the
+    /// baseline and the user's original value would be unrecoverable. The
+    /// capture generation discards a read that outlives its enable (an
+    /// off→on cycle between issue and landing).
+    private func captureLockBaseline() {
+        let generation = lockCaptureGeneration
         power.readPowerStateAsync { [weak self] _, schedOutput in
             Task { @MainActor [weak self] in
-                guard let self, generation == self.sync.mutationGeneration else { return }
-                let minutes = PowerParsers.displaySleepMinutes(pmsetG: schedOutput)
-                self.observedDisplaySleepMinutes = minutes
-                if let minutes {
-                    self.storeLockBaseline(minutes)
-                }
-                self.syncLockSchedule()
+                guard let self, generation == self.lockCaptureGeneration else { return }
+                self.concludeBaselineCapture(
+                    PowerParsers.displaySleepMinutes(pmsetG: schedOutput))
             }
         }
+    }
+
+    private func concludeBaselineCapture(_ minutes: Int?) {
+        guard lockScheduleEnabled else { return }
+        guard let minutes else {
+            // The read failed; the tick's backfill retries once a read lands.
+            setLockScheduleError(NSLocalizedString(
+                "无法读取系统关闭显示器时间，稍后自动重试。",
+                comment: "lock schedule: baseline read failed"))
+            return
+        }
+        guard LockSchedule.baselineDomain.contains(minutes) else {
+            // Refusing loudly beats capturing an unrestorable baseline: the
+            // restore path is the feature's core promise.
+            lockScheduleEnabled = false
+            store.saveLockScheduleEnabled(false)
+            setLockScheduleError(String(
+                format: NSLocalizedString("系统的关闭显示器时间为 %lld 分钟，超出时段锁屏可恢复的范围（0–1440），未开启。",
+                                          comment: "lock schedule: baseline out of domain"),
+                minutes))
+            return
+        }
+        setLockScheduleError(nil)
+        storeLockBaseline(minutes)
+        syncLockSchedule()
     }
 
     private func storeLockBaseline(_ minutes: Int) {
@@ -1805,8 +1856,17 @@ final class AppState: ObservableObject {
                 }
             }
         case .supported:
+            // Single-flight: a mid-flight change is remembered and replayed
+            // once the current write settles — a DatePicker drag then costs
+            // at most one root `pmset` per step beyond the first.
+            if lockWriteInFlight {
+                lockWritePendingMinutes = minutes
+                return
+            }
+            lockWriteInFlight = true
             helper.setDisplaySleep(minutes) { [weak self] ok, err in
                 guard let self else { return }
+                self.lockWriteInFlight = false
                 if ok {
                     self.lockAppliedMinutes = minutes
                     self.setLockScheduleError(nil)
@@ -1816,11 +1876,27 @@ final class AppState: ObservableObject {
                     // the applied marker unset so the next tick retries.
                     self.resetLockCapability()
                     self.lockAppliedMinutes = nil
-                    self.setLockScheduleError(err ?? NSLocalizedString(
-                        "后台 Helper 未响应。", comment: "helper error"))
+                    self.setLockScheduleError(self.lockWriteFailureMessage(err))
+                }
+                // Replay the latest change, whatever the outcome: a failed
+                // write left the applied marker unset, so the replay (through
+                // the version probe) is the retry.
+                if let pending = self.lockWritePendingMinutes {
+                    self.lockWritePendingMinutes = nil
+                    self.writeLockMinutes(pending)
                 }
             }
         }
+    }
+
+    /// The daemon's rejection text is wire English ("invalid display sleep
+    /// arguments"); surface it as something a user can act on.
+    private func lockWriteFailureMessage(_ error: String?) -> String {
+        if error == LockSchedule.invalidArgumentsMessage {
+            return NSLocalizedString("锁屏时间超出支持范围，写入被拒绝。",
+                                     comment: "lock schedule: rejected domain")
+        }
+        return error ?? NSLocalizedString("后台 Helper 未响应。", comment: "helper error")
     }
 
     private func setLockScheduleError(_ message: String?) {

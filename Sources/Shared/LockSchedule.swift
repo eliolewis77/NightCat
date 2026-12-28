@@ -65,19 +65,27 @@ public struct LockScheduleRule: Equatable, Codable {
 /// The 时段锁屏 feature's pure decisions: which timer value should hold right
 /// now, and the pmset arguments that write it.
 public enum LockSchedule {
-    /// The display-off timer domain the helper accepts, in minutes. `pmset`
-    /// itself would accept more, but a closed domain is what lets the root
-    /// daemon refuse everything else sight unseen — the same discipline
-    /// `RepeatingWake` follows. One day is the sane ceiling.
+    /// The rule value domain the UI offers, in minutes. `pmset` itself would
+    /// accept more, but a closed domain is what lets the root daemon refuse
+    /// everything else sight unseen — the same discipline `RepeatingWake`
+    /// follows. One day is the sane ceiling; 0 ("never") is deliberately not
+    /// a rule value — a lock schedule that never locks is meaningless.
     public static let minutesDomain = 1...720
+
+    /// What the *restore path* may write: a rule value, or the system timer
+    /// captured as the baseline — which legitimately includes 0
+    /// (「关闭显示器时间：永不」 is a common setting) and anything up to a day.
+    /// The helper accepts this union; values outside it are refused at
+    /// enable time with a visible error, never silently.
+    public static let baselineDomain = 0...1440
 
     /// The helper version that first shipped `setDisplaySleep`. Helpers below
     /// it must never receive the selector — `@objc` dispatch on a missing
     /// method crashes the daemon — so callers gate on this. Deliberately
     /// separate from `RepeatingWake.minimumHelperVersion`: raising that one
     /// would strip the repeating-wake capability from helpers that still have
-    /// it. The comparison logic is shared (`RepeatingWake.isHelperSupported`
-    /// is a generic dot-version comparator).
+    /// it. The comparison logic is shared (`NightCatHelper.isVersion` is a
+    /// generic dot-version comparator).
     public static let minimumHelperVersion = "0.3.0"
 
     /// Rejection text the helper uses for out-of-domain parameters, so the
@@ -98,9 +106,10 @@ public enum LockSchedule {
     }
 
     /// The pmset argv for this request. nil means "refuse": anything outside
-    /// the domain is a misbehaving client, never a command.
+    /// the writable domain (rule values plus baselines) is a misbehaving
+    /// client, never a command.
     public static func pmsetArguments(minutes: Int) -> [String]? {
-        guard minutesDomain.contains(minutes) else { return nil }
+        guard baselineDomain.contains(minutes) else { return nil }
         return ["-a", "displaysleep", String(minutes)]
     }
 }

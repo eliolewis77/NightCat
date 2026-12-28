@@ -186,11 +186,12 @@ public struct SettingsStore {
 
     /// The display-off timer the system held before the lock schedule first
     /// wrote it — what「时段结束/功能关闭」restores to. Persisted so a relaunch
-    /// mid-segment still knows the original value. nil until first captured.
+    /// mid-segment still knows the original value. 0 is a legal baseline
+    /// (「永不」); anything outside the helper's writable domain is dropped.
     public func loadLockBaselineMinutes() -> Int? {
         guard defaults.object(forKey: Key.lockBaseline) != nil else { return nil }
         let minutes = defaults.integer(forKey: Key.lockBaseline)
-        return minutes > 0 ? minutes : nil
+        return LockSchedule.baselineDomain.contains(minutes) ? minutes : nil
     }
 
     public func saveLockBaselineMinutes(_ minutes: Int?) {

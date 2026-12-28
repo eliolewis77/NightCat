@@ -71,15 +71,29 @@ final class LockScheduleTests: XCTestCase {
 
     // MARK: Helper write domain
 
-    func testPmsetArgumentsAcceptTheDomain() {
+    func testPmsetArgumentsAcceptRuleValues() {
         XCTAssertEqual(LockSchedule.pmsetArguments(minutes: 5), ["-a", "displaysleep", "5"])
         XCTAssertEqual(LockSchedule.pmsetArguments(minutes: 720), ["-a", "displaysleep", "720"])
     }
 
+    func testPmsetArgumentsAcceptBaselineValues() {
+        // The restore path may legitimately write 0 (「关闭显示器时间：永不」
+        // is a common setting) — a baseline value, never a rule value.
+        XCTAssertEqual(LockSchedule.pmsetArguments(minutes: 0), ["-a", "displaysleep", "0"])
+        XCTAssertEqual(LockSchedule.pmsetArguments(minutes: 1440),
+                       ["-a", "displaysleep", "1440"])
+    }
+
     func testPmsetArgumentsRejectOutsideDomain() {
-        XCTAssertNil(LockSchedule.pmsetArguments(minutes: 0))    // "never" is not a lock schedule
-        XCTAssertNil(LockSchedule.pmsetArguments(minutes: 721))
+        XCTAssertNil(LockSchedule.pmsetArguments(minutes: 1441))
         XCTAssertNil(LockSchedule.pmsetArguments(minutes: -1))
+    }
+
+    func testRuleDomainStaysInsideBaselineDomain() {
+        // Every rule value must be writable through the same helper call.
+        for minutes in LockSchedule.minutesDomain {
+            XCTAssertTrue(LockSchedule.baselineDomain.contains(minutes))
+        }
     }
 
     // MARK: Helper version gate

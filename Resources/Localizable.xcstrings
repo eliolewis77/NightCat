@@ -983,6 +983,14 @@
         }
       }
     },
+    "无法读取系统关闭显示器时间，稍后自动重试。" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Could not read the system display-off timer; retrying automatically."
+        }
+      }
+    },
     "无法连接 Gumroad，请检查网络后重试。首次激活需要联网。" : {
       "localizations" : {
         "en" : {
@@ -1523,6 +1531,14 @@
         }
       }
     },
+    "系统的关闭显示器时间为 %lld 分钟，超出时段锁屏可恢复的范围（0–1440），未开启。" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "The system display-off timer is %lld min — outside the lock schedule’s restorable range (0–1440); not enabled."
+        }
+      }
+    },
     "结束时间" : {
       "localizations" : {
         "en" : {
@@ -1952,6 +1968,14 @@
         "stringUnit" : {
           "state" : "translated",
           "value" : "Lock time"
+        }
+      }
+    },
+    "锁屏时间超出支持范围，写入被拒绝。" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "The lock time is outside the supported range; the write was refused."
         }
       }
     },

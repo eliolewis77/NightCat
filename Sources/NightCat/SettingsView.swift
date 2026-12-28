@@ -431,9 +431,18 @@ private struct LockRuleRow: View {
 
     let index: Int
 
+    /// The row's rule, falling back to `.default` when `index` no longer
+    /// exists — with `ForEach(indices)`, a removed row's bindings can still
+    /// be evaluated once during the removal animation, and an out-of-range
+    /// subscript would crash the whole settings window.
+    private var rule: LockScheduleRule {
+        let rules = state.lockScheduleRules
+        return rules.indices.contains(index) ? rules[index] : .default
+    }
+
     /// The timer values offered in the picker — pmset accepts any minute
-    /// count, these are the ones worth picking; 12 hours is the ceiling the
-    /// helper's domain allows (`LockSchedule.minutesDomain`).
+    /// count, these are the ones worth picking; 12 hours is the ceiling of
+    /// the rule domain (`LockSchedule.minutesDomain`).
     static let minuteOptions = [1, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360, 720]
 
     private func commit(_ change: (inout LockScheduleRule) -> Void) {
@@ -445,19 +454,19 @@ private struct LockRuleRow: View {
 
     private var startBinding: Binding<Date> {
         Binding(
-            get: { WeeklySchedule.date(fromMinute: state.lockScheduleRules[index].startMinute) },
+            get: { WeeklySchedule.date(fromMinute: rule.startMinute) },
             set: { newDate in commit { $0.startMinute = WeeklySchedule.minute(of: newDate) } })
     }
 
     private var endBinding: Binding<Date> {
         Binding(
-            get: { WeeklySchedule.date(fromMinute: state.lockScheduleRules[index].endMinute) },
+            get: { WeeklySchedule.date(fromMinute: rule.endMinute) },
             set: { newDate in commit { $0.endMinute = WeeklySchedule.minute(of: newDate) } })
     }
 
     private var minutesBinding: Binding<Int> {
         Binding(
-            get: { state.lockScheduleRules[index].lockMinutes },
+            get: { rule.lockMinutes },
             set: { newMinutes in commit { $0.lockMinutes = newMinutes } })
     }
 
@@ -475,7 +484,9 @@ private struct LockRuleRow: View {
                     .accessibilityLabel(Text("结束时间"))
                 Spacer(minLength: 8)
                 Button(role: .destructive) {
-                    state.removeLockRule(state.lockScheduleRules[index])
+                    if state.lockScheduleRules.indices.contains(index) {
+                        state.removeLockRule(at: index)
+                    }
                 } label: {
                     Image(systemName: "minus.circle")
                 }
