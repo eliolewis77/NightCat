@@ -109,6 +109,40 @@ struct SettingsView: View {
                 }
             }
 
+            Section("时段锁屏") {
+                Toggle("按时段自动修改锁屏时间", isOn: Binding(
+                    get: { state.lockScheduleEnabled },
+                    set: { state.setLockScheduleEnabled($0) }
+                ))
+                if state.lockScheduleEnabled {
+                    if state.lockScheduleRules.isEmpty {
+                        ScheduleHintRow("还没有时段，添加后到点自动生效。")
+                    }
+                    ForEach(state.lockScheduleRules.indices, id: \.self) { index in
+                        LockRuleRow(index: index)
+                    }
+                    Button {
+                        state.addLockRule()
+                    } label: {
+                        Label("添加时段", systemImage: "plus")
+                    }
+                    ScheduleHintRow("到点的时段会修改系统的「关闭显示器时间」，时段结束后恢复原值。")
+                    ScheduleHintRow("时段重叠时，排在前面的先生效。")
+                    if state.lockScheduleRules.contains(where: \.isEmpty) {
+                        ScheduleHintRow("起止相同的时段不会触发。")
+                    }
+                    if !state.helperInstalled {
+                        ScheduleHintRow("未安装 Helper，时段锁屏无法自动写入。")
+                    }
+                    if let error = state.lockScheduleError {
+                        Text(error)
+                            .font(.callout)
+                            .foregroundStyle(.red)
+                            .frame(minWidth: SettingsView.preferredSize.width - 40, alignment: .leading)
+                    }
+                }
+            }
+
             Section("网络") {
                 NetworkKeepAliveRow()
             }
@@ -383,6 +417,82 @@ private struct ScheduleRuleRow: View {
                 DatePicker("结束时间", selection: endBinding, displayedComponents: .hourAndMinute)
                     .labelsHidden()
                     .accessibilityLabel(Text("结束时间"))
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// One 时段锁屏 rule row: start/end time pickers, the display-off timer to
+/// write while inside the segment, and a remove button. Edits commit through
+/// `setLockRules`, which persists and re-syncs immediately.
+private struct LockRuleRow: View {
+    @EnvironmentObject var state: AppState
+
+    let index: Int
+
+    /// The timer values offered in the picker — pmset accepts any minute
+    /// count, these are the ones worth picking; 12 hours is the ceiling the
+    /// helper's domain allows (`LockSchedule.minutesDomain`).
+    static let minuteOptions = [1, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360, 720]
+
+    private func commit(_ change: (inout LockScheduleRule) -> Void) {
+        var rules = state.lockScheduleRules
+        guard rules.indices.contains(index) else { return }
+        change(&rules[index])
+        state.setLockRules(rules)
+    }
+
+    private var startBinding: Binding<Date> {
+        Binding(
+            get: { WeeklySchedule.date(fromMinute: state.lockScheduleRules[index].startMinute) },
+            set: { newDate in commit { $0.startMinute = WeeklySchedule.minute(of: newDate) } })
+    }
+
+    private var endBinding: Binding<Date> {
+        Binding(
+            get: { WeeklySchedule.date(fromMinute: state.lockScheduleRules[index].endMinute) },
+            set: { newDate in commit { $0.endMinute = WeeklySchedule.minute(of: newDate) } })
+    }
+
+    private var minutesBinding: Binding<Int> {
+        Binding(
+            get: { state.lockScheduleRules[index].lockMinutes },
+            set: { newMinutes in commit { $0.lockMinutes = newMinutes } })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                DatePicker("开始时间", selection: startBinding, displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+                    .accessibilityLabel(Text("开始时间"))
+                Text("至")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                DatePicker("结束时间", selection: endBinding, displayedComponents: .hourAndMinute)
+                    .labelsHidden()
+                    .accessibilityLabel(Text("结束时间"))
+                Spacer(minLength: 8)
+                Button(role: .destructive) {
+                    state.removeLockRule(state.lockScheduleRules[index])
+                } label: {
+                    Image(systemName: "minus.circle")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text("删除时段"))
+            }
+            HStack(spacing: 6) {
+                Text("锁屏时间")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Picker("锁屏时间", selection: minutesBinding) {
+                    ForEach(Self.minuteOptions, id: \.self) { minutes in
+                        Text(AutoOff.optionLabel(minutes: minutes)).tag(minutes)
+                    }
+                }
+                .pickerStyle(.menu)
+                .fixedSize()
             }
         }
         .padding(.vertical, 2)

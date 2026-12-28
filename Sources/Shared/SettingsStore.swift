@@ -27,6 +27,9 @@ public struct SettingsStore {
         static let scheduleHandled   = "weeklyScheduleHandledWindowStart"
         static let believedWakeState = "believedRepeatingWakeState"
         static let lidDisplaySleepGrace = "lidDisplaySleepGraceMinutes"
+        static let lockScheduleEnabled = "lockScheduleEnabled"
+        static let lockScheduleRules  = "lockScheduleRules"
+        static let lockBaseline       = "lockBaselineDisplaySleepMinutes"
     }
 
     public init(defaults: UserDefaults = .standard) {
@@ -152,6 +155,50 @@ public struct SettingsStore {
 
     public func saveLidDisplaySleepGraceMinutes(_ minutes: Int) {
         defaults.set(minutes, forKey: Key.lidDisplaySleepGrace)
+    }
+
+    // MARK: Lock schedule (时段锁屏)
+
+    /// Whether the time-of-day lock schedule drives the system display-off
+    /// timer. Defaults to false.
+    public func loadLockScheduleEnabled() -> Bool {
+        defaults.bool(forKey: Key.lockScheduleEnabled)
+    }
+
+    public func saveLockScheduleEnabled(_ on: Bool) {
+        defaults.set(on, forKey: Key.lockScheduleEnabled)
+    }
+
+    /// The user-defined segments. Defaults to empty until first saved; each
+    /// rule is re-sanitized on read so corrupt storage degrades to a legal
+    /// rule rather than an illegal one.
+    public func loadLockRules() -> [LockScheduleRule] {
+        guard let data = defaults.data(forKey: Key.lockScheduleRules),
+              let rules = try? JSONDecoder().decode([LockScheduleRule].self, from: data)
+        else { return [] }
+        return rules.map(\.sanitized)
+    }
+
+    public func saveLockRules(_ rules: [LockScheduleRule]) {
+        let clean = rules.map(\.sanitized)
+        defaults.set(try? JSONEncoder().encode(clean), forKey: Key.lockScheduleRules)
+    }
+
+    /// The display-off timer the system held before the lock schedule first
+    /// wrote it — what「时段结束/功能关闭」restores to. Persisted so a relaunch
+    /// mid-segment still knows the original value. nil until first captured.
+    public func loadLockBaselineMinutes() -> Int? {
+        guard defaults.object(forKey: Key.lockBaseline) != nil else { return nil }
+        let minutes = defaults.integer(forKey: Key.lockBaseline)
+        return minutes > 0 ? minutes : nil
+    }
+
+    public func saveLockBaselineMinutes(_ minutes: Int?) {
+        if let minutes {
+            defaults.set(minutes, forKey: Key.lockBaseline)
+        } else {
+            defaults.removeObject(forKey: Key.lockBaseline)
+        }
     }
 
     /// Whether the user has been through first-run onboarding. Defaults to false.

@@ -96,6 +96,22 @@ final class HelperService: NSObject, NightCatHelperProtocol {
         }
     }
 
+    func setDisplaySleep(_ minutes: Int,
+                         withReply reply: @escaping (Bool, String?) -> Void) {
+        queue.async {
+            // Refuse anything outside the parameter domain before touching
+            // pmset — same discipline as `setRepeatingWake`: the app normally
+            // pre-validates through the same Shared constructor, so a
+            // rejection here means a misbehaving client.
+            guard let args = LockSchedule.pmsetArguments(minutes: minutes) else {
+                reply(false, LockSchedule.invalidArgumentsMessage)
+                return
+            }
+            let result = self.runPmset(arguments: args)
+            reply(result.ok, result.error)
+        }
+    }
+
     // MARK: Watchdog
 
     private func startWatchdog() {

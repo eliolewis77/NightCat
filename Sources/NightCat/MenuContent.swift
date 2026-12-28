@@ -46,6 +46,8 @@ struct MenuContent: View {
 
             ScheduleStatusRow()
 
+            LockScheduleStatusRow()
+
             Divider()
                 .padding(.horizontal, hInset)
                 .padding(.top, 13)
@@ -599,6 +601,24 @@ private struct ScheduleStatusRow: View {
 }
 
 // MARK: - Battery + helper rows
+
+/// The 时段锁屏 feature's one-line status — active segment and the timer it
+/// is holding. Hidden unless the feature is on and a segment is active, so
+/// baseline time stays silent.
+private struct LockScheduleStatusRow: View {
+    @EnvironmentObject var state: AppState
+
+    var body: some View {
+        if state.lockScheduleEnabled,
+           !state.lockSchedulePanelText.isEmpty {
+            Label(state.lockSchedulePanelText, systemImage: "lock.clock")
+                .font(PanelFont.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, hInset)
+                .padding(.top, 8)
+        }
+    }
+}
 
 /// Amber that stays readable in both appearances: bright on the dark panel,
 /// deep on the light one — plain yellow on a light popover is unreadable.

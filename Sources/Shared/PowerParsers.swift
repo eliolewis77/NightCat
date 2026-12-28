@@ -50,6 +50,24 @@ public enum PowerParsers {
         return nil
     }
 
+    /// Parse the configured display-off timer from `pmset -g`: the line
+    /// ` displaysleep 5`, which may carry the `(display sleep prevented by …)`
+    /// suffix parsed by `displaySleepPreventer` — the minutes precede it, so
+    /// both shapes parse. nil when the line is absent or the value isn't an
+    /// integer: a failed read must not be mistaken for a specific timer.
+    public static func displaySleepMinutes(pmsetG output: String) -> Int? {
+        for raw in output.split(separator: "\n") {
+            let line = String(raw).trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("displaysleep") else { continue }
+            let remainder = line.dropFirst("displaysleep".count)
+                .trimmingCharacters(in: .whitespaces)
+            let digits = remainder.prefix(while: { $0.isNumber })
+            guard !digits.isEmpty, let minutes = Int(digits) else { return nil }
+            return minutes
+        }
+        return nil
+    }
+
     // MARK: Sleep-preventing assertion holders (`pmset -g assertions`)
 
     /// Assertion types that stop the system from sleeping on its own. Only an

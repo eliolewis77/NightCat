@@ -74,28 +74,10 @@ public enum RepeatingWake {
     }
 
     /// Whether a helper reporting `version` understands `setRepeatingWake`.
-    /// Dot components compare numerically with missing components read as 0
-    /// (`"0.2"` == `"0.2.0"`); anything unparsable — empty, garbage — fails
-    /// closed, because the cost of guessing wrong is a dead daemon.
+    /// Comparison lives in `NightCatHelper.isVersion` so every capability
+    /// gate shares one semantics (numeric dot components, fail closed).
     public static func isHelperSupported(version: String) -> Bool {
-        guard let actual = components(of: version),
-              let required = components(of: minimumHelperVersion)
-        else { return false }
-        for index in 0..<max(actual.count, required.count) {
-            let a = index < actual.count ? actual[index] : 0
-            let r = index < required.count ? required[index] : 0
-            if a != r { return a > r }
-        }
-        return true
-    }
-
-    private static func components(of version: String) -> [Int]? {
-        var parts: [Int] = []
-        for token in version.split(separator: ".") {
-            guard let n = Int(token) else { return nil }
-            parts.append(n)
-        }
-        return parts.isEmpty ? nil : parts
+        NightCatHelper.isVersion(version, atLeast: minimumHelperVersion)
     }
 
     /// What one sync pass should do to the system wake event. Persisted (via

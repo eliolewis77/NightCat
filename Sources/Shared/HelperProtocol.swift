@@ -28,11 +28,37 @@ public enum NightCatHelper {
     /// The Apple Developer Team ID the app and helper are signed with.
     public static let teamID = "UAT3Y8UXCQ"
 
+    /// Dot-version comparison used by the capability gates (`RepeatingWake
+    /// .isHelperSupported`, `LockSchedule`). Components compare numerically
+    /// with missing components read as 0 (`"0.2"` == `"0.2.0"`); anything
+    /// unparsable — empty, garbage — fails closed, because the cost of
+    /// guessing wrong is a dead daemon.
+    public static func isVersion(_ version: String, atLeast minimum: String) -> Bool {
+        guard let actual = components(of: version),
+              let required = components(of: minimum)
+        else { return false }
+        for index in 0..<max(actual.count, required.count) {
+            let a = index < actual.count ? actual[index] : 0
+            let r = index < required.count ? required[index] : 0
+            if a != r { return a > r }
+        }
+        return true
+    }
+
+    private static func components(of version: String) -> [Int]? {
+        var parts: [Int] = []
+        for token in version.split(separator: ".") {
+            guard let n = Int(token) else { return nil }
+            parts.append(n)
+        }
+        return parts.isEmpty ? nil : parts
+    }
+
     /// What the helper's `version()` reports: the protocol generation this
     /// binary implements. Bump in lockstep with
     /// `RepeatingWake.minimumHelperVersion` when a capability is added — the
     /// daemon self-reports this; the app gates on the minimum.
-    public static let protocolVersion = "0.2.0"
+    public static let protocolVersion = "0.3.0"
 
     /// Code signing requirement the helper demands of anything connecting to it.
     ///
@@ -94,4 +120,13 @@ public enum NightCatHelper {
     /// reply: (success, errorMessage?).
     func setRepeatingWake(_ weekdayMask: Int, minutes: Int, enabled: Bool,
                           withReply reply: @escaping (Bool, String?) -> Void)
+
+    /// Write the system-wide display-off timer (`pmset -a displaysleep N`,
+    /// 系统设置里的「关闭显示器时间」). `minutes` must be inside
+    /// `LockSchedule.minutesDomain`. Helpers before 0.3.0 do not implement
+    /// this — callers must check `version` first, because dispatching an
+    /// unknown selector crashes the daemon.
+    /// reply: (success, errorMessage?).
+    func setDisplaySleep(_ minutes: Int,
+                         withReply reply: @escaping (Bool, String?) -> Void)
 }

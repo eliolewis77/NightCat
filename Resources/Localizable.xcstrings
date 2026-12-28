@@ -391,6 +391,22 @@
         }
       }
     },
+    "删除时段" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Remove segment"
+        }
+      }
+    },
+    "到点的时段会修改系统的「关闭显示器时间」，时段结束后恢复原值。" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "An active segment rewrites the system’s display-off timer; the original value is restored afterwards."
+        }
+      }
+    },
     "前往登录项批准" : {
       "localizations" : {
         "en" : {
@@ -508,6 +524,14 @@
             "state" : "translated",
             "value" : "The background helper isn't responding."
           }
+        }
+      }
+    },
+    "后台 Helper 版本过旧，时段锁屏不可用。" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "The background helper is too old for the lock schedule."
         }
       }
     },
@@ -891,6 +915,14 @@
         }
       }
     },
+    "按时段自动修改锁屏时间" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Change the lock time by time of day"
+        }
+      }
+    },
     "改用防空闲" : {
       "localizations" : {
         "en" : {
@@ -971,6 +1003,14 @@
         }
       }
     },
+    "无法连接后台 Helper，时段锁屏未设置。" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Could not reach the background helper; the lock schedule was not set."
+        }
+      }
+    },
     "日程" : {
       "localizations" : {
         "en" : {
@@ -1031,6 +1071,22 @@
         }
       }
     },
+    "时段重叠时，排在前面的先生效。" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Overlapping segments: the one listed first wins."
+        }
+      }
+    },
+    "时段锁屏" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Lock schedule"
+        }
+      }
+    },
     "更改未生效——系统显示保持唤醒仍处于开启。" : {
       "localizations" : {
         "en" : {
@@ -1088,6 +1144,14 @@
             "state" : "translated",
             "value" : "Without the Helper, the schedule cannot turn keep-awake on."
           }
+        }
+      }
+    },
+    "未安装 Helper，时段锁屏无法自动写入。" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Without the background helper, the lock schedule cannot write."
         }
       }
     },
@@ -1288,6 +1352,14 @@
             "state" : "translated",
             "value" : "Normal"
           }
+        }
+      }
+    },
+    "添加时段" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Add segment"
         }
       }
     },
@@ -1701,6 +1773,14 @@
         }
       }
     },
+    "起止相同的时段不会触发。" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "A segment whose start equals its end never fires."
+        }
+      }
+    },
     "跟随 Mac 的正常睡眠设置" : {
       "localizations" : {
         "en" : {
@@ -1768,6 +1848,14 @@
             "state" : "translated",
             "value" : "Pause automatically when hot"
           }
+        }
+      }
+    },
+    "还没有时段，添加后到点自动生效。" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "No segments yet — add one and it applies on schedule."
         }
       }
     },
@@ -1848,6 +1936,22 @@
             "state" : "translated",
             "value" : "Lock the current tier"
           }
+        }
+      }
+    },
+    "锁屏 %@ · %@" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Lock %@ · %@"
+        }
+      }
+    },
+    "锁屏时间" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Lock time"
         }
       }
     },

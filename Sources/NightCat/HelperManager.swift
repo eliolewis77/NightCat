@@ -104,6 +104,15 @@ final class HelperManager {
         }
     }
 
+    /// Write the system-wide display-off timer. Only safe to call after
+    /// `fetchVersion` confirms the helper understands the method — an older
+    /// daemon would crash on the unknown selector.
+    func setDisplaySleep(_ minutes: Int, completion: @escaping (Bool, String?) -> Void) {
+        callWithTimeout(completion: completion) { proxy, done in
+            proxy.setDisplaySleep(minutes) { ok, err in done(ok, err) }
+        }
+    }
+
     /// The helper's version string, or nil when unreachable or silent. Unlike
     /// `checkReachable` (which discards the reply), this is what gates the
     /// `setRepeatingWake` call: `version` exists in every helper generation,

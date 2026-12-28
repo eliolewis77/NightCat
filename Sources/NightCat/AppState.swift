@@ -289,6 +289,40 @@ final class AppState: ObservableObject {
     private var wakeSyncInFlight = false
     private var wakeSyncPending = false
 
+    // MARK: Lock schedule (时段锁屏)
+
+    /// Whether the time-of-day lock schedule drives the system display-off
+    /// timer (persisted).
+    @Published var lockScheduleEnabled = false
+    /// The user-defined segments (persisted), in the order the user arranged
+    /// — the first match wins on overlap.
+    @Published var lockScheduleRules: [LockScheduleRule] = []
+    /// One-line status for the panel's lock-schedule row, refreshed by the tick.
+    @Published var lockSchedulePanelText = ""
+    /// The last lock-schedule write failure, for the settings hint row. Kept
+    /// off `lastError`: a tick-driven retry would otherwise churn the panel's
+    /// error row every 30 seconds.
+    @Published var lockScheduleError: String?
+    /// The helper version that first shipped `setDisplaySleep`, and whether
+    /// the registered daemon is known to understand it. Same discipline as
+    /// `wakeCapability`: a negative verdict is never cached, so an upgrade
+    /// self-heals; only a positive one is.
+    private enum LockCapability { case unprobed, supported }
+    private var lockCapability: LockCapability = .unprobed
+    /// Bumped whenever the daemon may have been replaced, invalidating any
+    /// lock-capability probe still in flight.
+    private var lockProbeGeneration = 0
+    /// The timer value we last successfully commanded (rule minutes or the
+    /// baseline) — the dedup that keeps the tick from rewriting every 30
+    /// seconds and from fighting a timer the user changed by hand.
+    private var lockAppliedMinutes: Int?
+    /// The timer the system held before the lock schedule first wrote it
+    /// (persisted): what「时段结束/功能关闭」restores to.
+    private var lockBaselineMinutes: Int?
+    /// The system's current display-off timer as last read (`pmset -g`), so
+    /// enabling the feature can capture the baseline. nil = unknown.
+    private var observedDisplaySleepMinutes: Int?
+
     init() {
         settings = store.load()
         autoOffMinutes = store.loadAutoOffMinutes()
@@ -297,6 +331,9 @@ final class AppState: ObservableObject {
         scheduleDirector = ScheduleDirector(lastHandledWindowStart: store.loadHandledWindowStart())
         persistedHandledWindowStart = scheduleDirector.lastHandledWindowStart
         believedWakeState = store.loadBelievedWakeState()
+        lockScheduleEnabled = store.loadLockScheduleEnabled()
+        lockScheduleRules = store.loadLockRules()
+        lockBaselineMinutes = store.loadLockBaselineMinutes()
         lidDisplaySleepGraceMinutes = store.loadLidDisplaySleepGraceMinutes()
         onboardingComplete = store.loadOnboardingComplete()
         appLanguage = UserDefaults.standard.string(forKey: "AppLanguageOverride") ?? "auto"
@@ -765,6 +802,10 @@ final class AppState: ObservableObject {
                 if self.displaySleepBlocker != blocker {
                     self.displaySleepBlocker = blocker
                 }
+                // The same read also carries the configured display-off timer —
+                // the lock schedule's "what did the system hold" reference point.
+                self.observedDisplaySleepMinutes =
+                    PowerParsers.displaySleepMinutes(pmsetG: schedOutput)
             }
         }
     }
@@ -1605,10 +1646,17 @@ final class AppState: ObservableObject {
     }
 
     /// The daemon may have been replaced: forget the capability verdict and
-    /// invalidate any probe in flight.
+    /// invalidate any probe in flight. The lock-schedule gate rides along —
+    /// every site that invalidates the wake verdict has the same reason.
     private func resetWakeCapability() {
         wakeCapability = .unprobed
         wakeProbeGeneration += 1
+        resetLockCapability()
+    }
+
+    private func resetLockCapability() {
+        lockCapability = .unprobed
+        lockProbeGeneration += 1
     }
 
     /// One async step of the sync (probe or write) concluded: re-evaluate the
@@ -1626,6 +1674,157 @@ final class AppState: ObservableObject {
         case .register(let mask, let minutes): return (mask, minutes, true)
         case .cancel: return (0, 0, false)
         }
+    }
+
+    // MARK: Lock schedule (时段锁屏)
+
+    /// The feature's switch. Turning it on captures the current system timer
+    /// as the restore baseline (「按计划改锁屏」本身就意味着「结束后还回去」),
+    /// then syncs right away; turning it off restores the baseline
+    /// immediately — the switch-off is the request to hand the original
+    /// timer back.
+    func setLockScheduleEnabled(_ on: Bool) {
+        guard on != lockScheduleEnabled else { return }
+        lockScheduleEnabled = on
+        store.saveLockScheduleEnabled(on)
+        if on {
+            captureLockBaselineThenSync()
+        } else {
+            syncLockSchedule()
+        }
+    }
+
+    /// A new set of segments. Evaluated right away, so the panel row and the
+    /// system timer agree with what the user just set rather than a tick later.
+    func setLockRules(_ rules: [LockScheduleRule]) {
+        let clean = rules.map(\.sanitized)
+        guard clean != lockScheduleRules else { return }
+        lockScheduleRules = clean
+        store.saveLockRules(clean)
+        if lockScheduleEnabled { syncLockSchedule() }
+    }
+
+    func addLockRule() {
+        setLockRules(lockScheduleRules + [.default])
+    }
+
+    func removeLockRule(_ rule: LockScheduleRule) {
+        setLockRules(lockScheduleRules.filter { $0 != rule })
+    }
+
+    /// One lock-schedule beat (the tick calls this; so do the setters).
+    ///
+    /// Event-driven, not reconciling: the desired value is computed from the
+    /// rules alone and written only when it differs from what we last
+    /// commanded. A timer the user changes by hand mid-segment is therefore
+    /// left alone until the next boundary — reconciling would overwrite
+    /// their edit every 30 seconds. Outside every segment (or with the
+    /// feature off) the target is the captured baseline.
+    private func syncLockSchedule() {
+        let desired = LockSchedule.desiredLockMinutes(rules: lockScheduleRules,
+                                                      enabled: lockScheduleEnabled,
+                                                      now: Date())
+        refreshLockPanelText()
+        guard let target = desired ?? lockBaselineMinutes else { return }
+        guard target != lockAppliedMinutes else { return }
+        writeLockMinutes(target)
+    }
+
+    /// The baseline is the timer the system held before the schedule first
+    /// wrote it. Captured from the most recent `pmset -g` read; if none has
+    /// landed yet (the toggle flipped within the first 30 seconds of a
+    /// launch), one dedicated read is issued. The sync runs either way —
+    /// without a baseline, unmatched time simply holds off until the read
+    /// lands and the next tick retries.
+    private func captureLockBaselineThenSync() {
+        if let observed = observedDisplaySleepMinutes {
+            storeLockBaseline(observed)
+            syncLockSchedule()
+            return
+        }
+        let generation = sync.mutationGeneration
+        power.readPowerStateAsync { [weak self] _, schedOutput in
+            Task { @MainActor [weak self] in
+                guard let self, generation == self.sync.mutationGeneration else { return }
+                let minutes = PowerParsers.displaySleepMinutes(pmsetG: schedOutput)
+                self.observedDisplaySleepMinutes = minutes
+                if let minutes {
+                    self.storeLockBaseline(minutes)
+                }
+                self.syncLockSchedule()
+            }
+        }
+    }
+
+    private func storeLockBaseline(_ minutes: Int) {
+        lockBaselineMinutes = minutes
+        store.saveLockBaselineMinutes(minutes)
+    }
+
+    /// The panel's one-liner: only has something to say while the feature is
+    /// on and a segment is active. Same-value guard — this runs every tick.
+    private func refreshLockPanelText() {
+        let text: String
+        if let rule = lockScheduleRules.first(where: { $0.contains(Date()) }),
+           lockScheduleEnabled {
+            text = String(
+                format: NSLocalizedString("锁屏 %@ · %@", comment: "lock schedule panel"),
+                rule.timeRangeText, AutoOff.optionLabel(minutes: rule.lockMinutes))
+        } else {
+            text = ""
+        }
+        if lockSchedulePanelText != text {
+            lockSchedulePanelText = text
+        }
+    }
+
+    /// The one write path. Without a capable helper it stops at the version
+    /// probe — a tick must never surface an admin prompt, so there is no
+    /// fallback for this feature. A negative verdict is deliberately not
+    /// cached: the next sync re-probes, so a later helper upgrade self-heals.
+    private func writeLockMinutes(_ minutes: Int) {
+        switch lockCapability {
+        case .unprobed:
+            let generation = lockProbeGeneration
+            helper.fetchVersion { [weak self] version in
+                guard let self else { return }
+                // A reinstall may have swapped the daemon while this probe
+                // was in flight — its verdict then describes a daemon that
+                // no longer exists; drop it and let the next sync re-probe.
+                guard generation == self.lockProbeGeneration else { return }
+                if NightCatHelper.isVersion(version ?? "",
+                                            atLeast: LockSchedule.minimumHelperVersion) {
+                    self.lockCapability = .supported
+                    self.writeLockMinutes(minutes)
+                } else {
+                    self.setLockScheduleError(version != nil
+                        ? NSLocalizedString("后台 Helper 版本过旧，时段锁屏不可用。",
+                                            comment: "lock schedule: helper too old")
+                        : NSLocalizedString("无法连接后台 Helper，时段锁屏未设置。",
+                                            comment: "lock schedule: helper unreachable"))
+                }
+            }
+        case .supported:
+            helper.setDisplaySleep(minutes) { [weak self] ok, err in
+                guard let self else { return }
+                if ok {
+                    self.lockAppliedMinutes = minutes
+                    self.setLockScheduleError(nil)
+                } else {
+                    // The daemon may have gone away or been swapped — forget
+                    // the capability so the next sync re-probes, and leave
+                    // the applied marker unset so the next tick retries.
+                    self.resetLockCapability()
+                    self.lockAppliedMinutes = nil
+                    self.setLockScheduleError(err ?? NSLocalizedString(
+                        "后台 Helper 未响应。", comment: "helper error"))
+                }
+            }
+        }
+    }
+
+    private func setLockScheduleError(_ message: String?) {
+        if lockScheduleError != message { lockScheduleError = message }
     }
 
     // MARK: Display sleep on closed lid
@@ -1738,6 +1937,9 @@ final class AppState: ObservableObject {
             }
         }
         refreshState()
+        // Keep the 时段锁屏 timer in step — event-driven: it writes only when
+        // the desired value changed, so it never fights a manual edit.
+        syncLockSchedule()
         // A wake register/cancel landing while this read is out supersedes it:
         // reconciling against the older sched output would wipe a belief the
         // write just established and re-arm redundantly. The next tick
