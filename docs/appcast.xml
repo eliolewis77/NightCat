@@ -95,5 +95,15 @@
                  length="2656534"
                  type="application/octet-stream" />
     </item>
+      <item>
+      <title>Version 1.7.0</title>
+      <pubDate>Thu, 31 Dec 2026 08:01:38 +0000</pubDate>
+      <sparkle:shortVersionString>1.7.0</sparkle:shortVersionString>
+      <sparkle:version>10</sparkle:version>
+      <enclosure url="https://github.com/eliolewis77/NightCat/releases/download/v1.7.0/NightCat-1.7.0.dmg"
+                 sparkle:edSignature="mdoZvLWXU6UPktyCv+bSU/n0o2N9QPrb8Rz20ttuKdDkTp8yi57ejrMB+gNKpUyvblBAVoUdD6UuE1Z33rRVDw=="
+                 length="2662690"
+                 type="application/octet-stream" />
+    </item>
   </channel>
 </rss>
