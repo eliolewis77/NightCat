@@ -4,6 +4,12 @@ import SwiftUI
 /// same leading/trailing columns.
 let hInset: CGFloat = 16
 
+/// The panel's vertical rhythm, in descending order of separation: a section
+/// start sits 10pt below what precedes it, a related status row 8pt, rows
+/// inside a facts group 7pt, notices and footnotes 6pt. Keep new blocks on
+/// this scale instead of adding another one-off value.
+let panelSectionGap: CGFloat = 10
+
 /// The panel's type scale. Sizes live here and nowhere else, so retuning the
 /// panel's typography is one edit; call sites chain `.weight(_)` or
 /// `.monospacedDigit()` when a row needs a variant. The one-off icon glyphs
@@ -50,7 +56,7 @@ struct MenuContent: View {
 
             Divider()
                 .padding(.horizontal, hInset)
-                .padding(.top, 13)
+                .padding(.top, panelSectionGap)
 
             // One group, tight leading: power, helper, network. All three are
             // read-only facts about this Mac, so they share a rhythm instead of
@@ -186,7 +192,7 @@ private struct StatusHeader: View {
             trailing
         }
         .padding(.horizontal, hInset)
-        .padding(.vertical, 11)
+        .padding(.vertical, panelSectionGap)
         .background(accent.opacity(colorScheme == .dark ? 0.10 : 0.085))
         .overlay(alignment: .bottom) {
             Rectangle()
@@ -313,7 +319,7 @@ private struct TierSegmentRow: View {
             ModeLockButton()
         }
         .padding(.horizontal, hInset)
-        .padding(.top, 11)
+        .padding(.top, panelSectionGap)
     }
 }
 
@@ -461,7 +467,7 @@ private struct TimerSection: View {
             }
         }
         .padding(.horizontal, hInset)
-        .padding(.top, 12)
+        .padding(.top, panelSectionGap)
     }
 
     /// `nil` selects nothing (a custom value keeps 自定义 lit via the flag).
