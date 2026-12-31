@@ -357,13 +357,16 @@ final class AppState: ObservableObject {
         lidDisplaySleepGraceMinutes = store.loadLidDisplaySleepGraceMinutes()
         lidDimEnabled = store.loadLidDimEnabled()
         // Crash repair for the dim: a previous session died while the panel
-        // was dimmed and never ran its restore. The system's lid-open wake
-        // re-applies the dimmed (zero) user brightness, so the very first
-        // thing this session does with brightness is give the stored value
-        // back — before anything else could dim again on top of it.
+        // was dimmed and never ran its restore. But the user may already have
+        // fixed it themselves — lid open, keys up — between crash and this
+        // relaunch, and force-writing the stale baseline would stomp *their*
+        // value. Only repair a panel that still looks dimmed: current
+        // brightness below the baseline means nobody has restored yet.
         if let crashedBaseline = store.loadLidDimBaseline() {
             store.saveLidDimBaseline(nil)
-            brightness.setUserBrightness(crashedBaseline)
+            if let now = brightness.userBrightness(), now < crashedBaseline {
+                brightness.setUserBrightness(crashedBaseline)
+            }
         }
         onboardingComplete = store.loadOnboardingComplete()
         appLanguage = UserDefaults.standard.string(forKey: "AppLanguageOverride") ?? "auto"
@@ -1952,11 +1955,14 @@ final class AppState: ObservableObject {
             // 每隔设定时长熄屏一次并把会话锁掉,和远程使用正面冲突;熄屏
             // 时点改由合盖边缘与宽限重熄决定。
             power.setDisplayWakeAssertion(true)
+            // 压暗先于熄屏:亮度基线要在面板还亮着时采集——熄屏进行中
+            // getter 读到的可能已是 0,拿 0 当基线会把每条恢复路径都变成
+            // 「恢复到黑屏」。压暗先落袋,再熄屏,用户侧无感知差别。
+            dimForClosedLid()
             if !displaySleepServedForLidClose {
                 displaySleepServedForLidClose = true
                 _ = power.sleepDisplayNow()
             }
-            dimForClosedLid()
             if lidDimEnabled && brightness.isAvailable {
                 // 压暗生效期间保持快轮询:开盖后要在 2 秒内把亮度还回去,
                 // 不能等 30 秒的 tick——用户会盯着一块黑屏。
@@ -1983,21 +1989,34 @@ final class AppState: ObservableObject {
     /// the panel for their own frame grab. Safe to call when the feature is
     /// off or unavailable: every guard short-circuits to "nothing written".
     private func dimForClosedLid() {
-        guard lidDimEnabled, lidDimBaseline == nil else { return }
-        guard let current = brightness.userBrightness() else { return }
+        guard lidDimEnabled, lidDimBaseline == nil, brightness.isAvailable else { return }
+        guard let current = brightness.userBrightness(), current > 0 else { return }
         lidDimBaseline = current
         store.saveLidDimBaseline(current)
-        brightness.setUserBrightness(0)
+        // 持久化在前,写入在后——但写入失败必须回滚:基线只在我们真的
+        // 把亮度压下去时才成立。留着没兑现的基线,等于让崩溃修复去
+        // 强写一个从未被我们动过的用户亮度。
+        guard brightness.setUserBrightness(0) else {
+            lidDimBaseline = nil
+            store.saveLidDimBaseline(nil)
+            return
+        }
     }
 
     /// Give the displaced brightness back and retire the baseline — both the
     /// in-memory copy and the persisted crash-repair one. No-op when nothing
     /// is dimmed. Called on lid open, tier drop, feature toggle-off and quit.
+    ///
+    /// Order matters: the brightness write lands **before** either baseline
+    /// copy is cleared. Clearing first opens a crash window where the panel
+    /// sits at 0 with no persisted baseline — the one state the launch repair
+    /// cannot fix. Writing first means a crash there leaves a redundant
+    /// baseline, and the next launch harmlessly re-restores the same value.
     private func restoreLidDim() {
         guard let baseline = lidDimBaseline else { return }
+        brightness.setUserBrightness(baseline)
         lidDimBaseline = nil
         store.saveLidDimBaseline(nil)
-        brightness.setUserBrightness(baseline)
     }
 
     /// User toggle for the closed-lid dim. Toggling off while a dim is live

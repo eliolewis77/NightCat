@@ -68,7 +68,11 @@ final class DisplayBrightness {
 
     /// Write the user brightness of the built-in panel. Returns false when the
     /// controller is unavailable or no builtin panel exists — callers treat a
-    /// false return as "nothing was written", never as a dim that happened.
+    /// false return as "nothing was written". A true return is a delivery,
+    /// not a hardware confirmation: the C entry point returns void, so once
+    /// the symbol resolves the call itself cannot be checked. Callers whose
+    /// safety depends on the write (the dim's baseline) still pair it with
+    /// rollback-on-false and a persisted baseline for the next launch.
     @discardableResult
     func setUserBrightness(_ value: Float) -> Bool {
         guard let set = setUserBrightness, let display = builtinDisplay() else { return false }
