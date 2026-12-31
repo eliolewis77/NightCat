@@ -27,6 +27,8 @@ public struct SettingsStore {
         static let scheduleHandled   = "weeklyScheduleHandledWindowStart"
         static let believedWakeState = "believedRepeatingWakeState"
         static let lidDisplaySleepGrace = "lidDisplaySleepGraceMinutes"
+        static let lidDimEnabled = "lidDimEnabled"
+        static let lidDimBaseline = "lidDimBaselineBrightness"
         static let lockScheduleEnabled = "lockScheduleEnabled"
         static let lockScheduleRules  = "lockScheduleRules"
         static let lockBaseline       = "lockBaselineDisplaySleepMinutes"
@@ -155,6 +157,37 @@ public struct SettingsStore {
 
     public func saveLidDisplaySleepGraceMinutes(_ minutes: Int) {
         defaults.set(minutes, forKey: Key.lidDisplaySleepGrace)
+    }
+
+    // MARK: Lid dim (合盖压暗)
+
+    /// Whether the closed-lid dim (backlight to zero under the lid tier) is on.
+    /// Defaults to false — opt-in, like the other lid-tier companions.
+    public func loadLidDimEnabled() -> Bool {
+        defaults.bool(forKey: Key.lidDimEnabled)
+    }
+
+    public func saveLidDimEnabled(_ on: Bool) {
+        defaults.set(on, forKey: Key.lidDimEnabled)
+    }
+
+    /// The brightness the dim is holding hostage. Persisted so a crash while
+    /// dimmed is repaired at the next launch: the app died without running its
+    /// restore, and the system's own lid-open wake would re-apply the dimmed
+    /// (zero) user brightness. nil = nothing dimmed. A non-optional stored
+    /// value outside 0…1 is dropped on read as corrupt.
+    public func loadLidDimBaseline() -> Float? {
+        guard defaults.object(forKey: Key.lidDimBaseline) != nil else { return nil }
+        let value = defaults.float(forKey: Key.lidDimBaseline)
+        return (0...1).contains(value) ? value : nil
+    }
+
+    public func saveLidDimBaseline(_ value: Float?) {
+        if let value {
+            defaults.set(value, forKey: Key.lidDimBaseline)
+        } else {
+            defaults.removeObject(forKey: Key.lidDimBaseline)
+        }
     }
 
     // MARK: Lock schedule (时段锁屏)

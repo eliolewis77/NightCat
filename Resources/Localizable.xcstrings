@@ -537,6 +537,16 @@
         }
       }
     },
+    "合盖压暗" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dim on closed lid"
+          }
+        }
+      }
+    },
     "启动时恢复合盖档" : {
       "localizations" : {
         "en" : {

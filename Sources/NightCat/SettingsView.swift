@@ -58,6 +58,14 @@ struct SettingsView: View {
                         .labelsHidden()
                         .fixedSize()
                     }
+                    settingsRow("合盖压暗") {
+                        Toggle("", isOn: Binding(
+                            get: { state.lidDimEnabled },
+                            set: { state.setLidDimEnabled($0) }
+                        ))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                    }
                     settingsRow("启动时恢复合盖档") {
                         Toggle("", isOn: Binding(
                             get: { state.settings.restoreLidTierOnLaunch },

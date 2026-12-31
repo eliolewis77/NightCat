@@ -241,6 +241,16 @@ final class AppState: ObservableObject {
     /// been served yet. Uses an in-process IOKit property read; stopped once
     /// the close is served or the tier drops.
     private var lidPollTimer: Timer?
+    /// Panel brightness controller for the closed-lid dim (合盖压暗). Cheap to
+    /// construct; self-reports unavailable on machines where CoreDisplay's
+    /// symbols are missing.
+    private let brightness = DisplayBrightness()
+    /// The brightness the dim displaced (not persisted — the persisted copy in
+    /// `SettingsStore` covers the crash path). nil = nothing dimmed, so the
+    /// dim is idempotent across the repeated closed-lid polls.
+    private var lidDimBaseline: Float?
+    /// Whether the closed-lid dim is enabled (persisted). Opt-in.
+    @Published var lidDimEnabled = false
     /// Grace period before re-sleeping a display that a remote session
     /// re-lit (persisted). While the session is active — pauses included —
     /// the screen stays lit; this many minutes of input silence ends it.
@@ -345,6 +355,16 @@ final class AppState: ObservableObject {
         lockScheduleRules = store.loadLockRules()
         lockBaselineMinutes = store.loadLockBaselineMinutes()
         lidDisplaySleepGraceMinutes = store.loadLidDisplaySleepGraceMinutes()
+        lidDimEnabled = store.loadLidDimEnabled()
+        // Crash repair for the dim: a previous session died while the panel
+        // was dimmed and never ran its restore. The system's lid-open wake
+        // re-applies the dimmed (zero) user brightness, so the very first
+        // thing this session does with brightness is give the stored value
+        // back — before anything else could dim again on top of it.
+        if let crashedBaseline = store.loadLidDimBaseline() {
+            store.saveLidDimBaseline(nil)
+            brightness.setUserBrightness(crashedBaseline)
+        }
         onboardingComplete = store.loadOnboardingComplete()
         appLanguage = UserDefaults.standard.string(forKey: "AppLanguageOverride") ?? "auto"
         licensedEmail = store.loadLicensedEmail()
@@ -1917,12 +1937,14 @@ final class AppState: ObservableObject {
             power.setDisplayWakeAssertion(false)
             stopLidPolling()
             displaySleepServedForLidClose = false
+            restoreLidDim()
             return
         }
         guard let lidClosed = power.isLidClosed() else {
             // No lid (desktop) or unreadable: nothing to watch for.
             power.setDisplayWakeAssertion(false)
             stopLidPolling()
+            restoreLidDim()
             return
         }
         if lidClosed {
@@ -1934,22 +1956,71 @@ final class AppState: ObservableObject {
                 displaySleepServedForLidClose = true
                 _ = power.sleepDisplayNow()
             }
-            stopLidPolling()
+            dimForClosedLid()
+            if lidDimEnabled && brightness.isAvailable {
+                // 压暗生效期间保持快轮询:开盖后要在 2 秒内把亮度还回去,
+                // 不能等 30 秒的 tick——用户会盯着一块黑屏。
+                startLidPolling()
+            } else {
+                stopLidPolling()
+            }
         } else {
             // 盖子开着:空闲熄屏归系统定时器,不持断言;快轮询守着合盖边缘。
             power.setDisplayWakeAssertion(false)
             displaySleepServedForLidClose = false
-            if lidPollTimer == nil {
-                lidPollTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-                    Task { @MainActor in self?.updateLidDisplaySleepPolling() }
-                }
-            }
+            restoreLidDim()
+            startLidPolling()
         }
+    }
+
+    // MARK: Closed-lid dim (合盖压暗)
+
+    /// Darken the built-in panel for the current closed lid: capture the user
+    /// brightness once per dim (the nil-baseline guard makes repeated calls
+    /// from the poll a no-op) and drive the backlight to zero. The framebuffer
+    /// keeps rendering, so remote capture is untouched — that is the whole
+    /// point where plain display sleep loses to remote tools that re-light
+    /// the panel for their own frame grab. Safe to call when the feature is
+    /// off or unavailable: every guard short-circuits to "nothing written".
+    private func dimForClosedLid() {
+        guard lidDimEnabled, lidDimBaseline == nil else { return }
+        guard let current = brightness.userBrightness() else { return }
+        lidDimBaseline = current
+        store.saveLidDimBaseline(current)
+        brightness.setUserBrightness(0)
+    }
+
+    /// Give the displaced brightness back and retire the baseline — both the
+    /// in-memory copy and the persisted crash-repair one. No-op when nothing
+    /// is dimmed. Called on lid open, tier drop, feature toggle-off and quit.
+    private func restoreLidDim() {
+        guard let baseline = lidDimBaseline else { return }
+        lidDimBaseline = nil
+        store.saveLidDimBaseline(nil)
+        brightness.setUserBrightness(baseline)
+    }
+
+    /// User toggle for the closed-lid dim. Toggling off while a dim is live
+    /// (lid closed, tier running) restores immediately; toggling on mid-close
+    /// is covered by the next poll's `dimForClosedLid`.
+    func setLidDimEnabled(_ on: Bool) {
+        guard on != lidDimEnabled else { return }
+        lidDimEnabled = on
+        store.saveLidDimEnabled(on)
+        if !on { restoreLidDim() }
+        updateLidDisplaySleepPolling()
     }
 
     private func stopLidPolling() {
         lidPollTimer?.invalidate()
         lidPollTimer = nil
+    }
+
+    private func startLidPolling() {
+        guard lidPollTimer == nil else { return }
+        lidPollTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.updateLidDisplaySleepPolling() }
+        }
     }
 
     /// The re-sleep half of the closed-lid story: the immediate sleep on lid
@@ -2131,6 +2202,10 @@ final class AppState: ObservableObject {
         // tidy and keeps it out of any last assertion listing.
         caffeinate.stop()
         keepAlive.stop()
+        // The dim's ownership is unambiguous — a baseline exists only when we
+        // wrote the zero — so it restores before the tier's guard below, which
+        // can return early on tiers we don't own.
+        restoreLidDim()
         guard isEnabled, exitBaseline != nil else { return .terminateNow }
         let value = ExitRestore.restoreValue(of: exitBaseline)
         if helperInstalled {
