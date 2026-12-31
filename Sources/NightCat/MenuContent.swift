@@ -5,10 +5,10 @@ import SwiftUI
 let hInset: CGFloat = 16
 
 /// The panel's vertical rhythm, in descending order of separation: a section
-/// start sits 10pt below what precedes it, a related status row 8pt, rows
-/// inside a facts group 7pt, notices and footnotes 6pt. Keep new blocks on
+/// start sits 14pt below what precedes it, a related status row 10pt, rows
+/// inside a facts group 8pt, notices and footnotes 6pt. Keep new blocks on
 /// this scale instead of adding another one-off value.
-let panelSectionGap: CGFloat = 10
+let panelSectionGap: CGFloat = 14
 
 /// The panel's type scale. Sizes live here and nowhere else, so retuning the
 /// panel's typography is one edit; call sites chain `.weight(_)` or
@@ -61,7 +61,7 @@ struct MenuContent: View {
             // One group, tight leading: power, helper, network. All three are
             // read-only facts about this Mac, so they share a rhythm instead of
             // each claiming a full row of the panel's attention.
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 8) {
                 BatteryRow()
                 DisplaySleepBlockerRow()
                 HelperRow()
@@ -192,7 +192,7 @@ private struct StatusHeader: View {
             trailing
         }
         .padding(.horizontal, hInset)
-        .padding(.vertical, panelSectionGap)
+        .padding(.vertical, 12)
         .background(accent.opacity(colorScheme == .dark ? 0.10 : 0.085))
         .overlay(alignment: .bottom) {
             Rectangle()
@@ -398,7 +398,7 @@ private struct BatteryWarningBanner: View {
                 )
         )
         .padding(.horizontal, hInset)
-        .padding(.top, 10)
+        .padding(.top, panelSectionGap)
     }
 }
 
@@ -601,7 +601,7 @@ private struct ScheduleStatusRow: View {
                 .font(PanelFont.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, hInset)
-                .padding(.top, 8)
+                .padding(.top, 10)
         }
     }
 }
@@ -621,7 +621,7 @@ private struct LockScheduleStatusRow: View {
                 .font(PanelFont.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, hInset)
-                .padding(.top, 8)
+                .padding(.top, 10)
         }
     }
 }
