@@ -18,229 +18,292 @@ struct SettingsView: View {
     @State private var licenseOutcome: LicenseManager.Outcome?
 
     var body: some View {
-        Form {
-            Section("通用") {
-                Toggle("登录时启动", isOn: Binding(
-                    get: { state.launchAtLogin },
-                    set: { state.setLaunchAtLogin($0) }
-                ))
-                Picker("语言", selection: Binding(
-                    get: { state.appLanguage },
-                    set: { code in
-                        if code != state.appLanguage {
-                            state.setAppLanguage(code)
-                            languageChanged = true
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                settingsSection("通用") {
+                    settingsRow("登录时启动") {
+                        Toggle("", isOn: Binding(
+                            get: { state.launchAtLogin },
+                            set: { state.setLaunchAtLogin($0) }
+                        ))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                    }
+                    settingsRow("语言") {
+                        Picker("", selection: Binding(
+                            get: { state.appLanguage },
+                            set: { code in
+                                if code != state.appLanguage {
+                                    state.setAppLanguage(code)
+                                    languageChanged = true
+                                }
+                            }
+                        )) {
+                            Text("跟随系统").tag("auto")
+                            Text("简体中文").tag("zh-Hans")
+                            Text("English").tag("en")
                         }
+                        .labelsHidden()
+                        .fixedSize()
                     }
-                )) {
-                    Text("跟随系统").tag("auto")
-                    Text("简体中文").tag("zh-Hans")
-                    Text("English").tag("en")
-                }
-                Picker("远程熄屏宽限", selection: Binding(
-                    get: { state.lidDisplaySleepGraceMinutes },
-                    set: { state.setLidDisplaySleepGraceMinutes($0) }
-                )) {
-                    Text(AutoOff.optionLabel(minutes: 5)).tag(5)
-                    Text(AutoOff.optionLabel(minutes: 10)).tag(10)
-                    Text(AutoOff.optionLabel(minutes: 15)).tag(15)
-                }
-                Toggle("启动时恢复合盖档", isOn: Binding(
-                    get: { state.settings.restoreLidTierOnLaunch },
-                    set: { v in var s = state.settings; s.restoreLidTierOnLaunch = v; state.updateSettings(s) }
-                ))
-                Button("查看设置指南") { state.showOnboarding() }
-                if languageChanged {
-                    HStack {
-                        Text("重启 NightCat 以应用语言更改。")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("立即重启") { state.relaunch() }
-                            .controlSize(.small)
+                    settingsRow("远程熄屏宽限") {
+                        Picker("", selection: Binding(
+                            get: { state.lidDisplaySleepGraceMinutes },
+                            set: { state.setLidDisplaySleepGraceMinutes($0) }
+                        )) {
+                            Text(AutoOff.optionLabel(minutes: 5)).tag(5)
+                            Text(AutoOff.optionLabel(minutes: 10)).tag(10)
+                            Text(AutoOff.optionLabel(minutes: 15)).tag(15)
+                        }
+                        .labelsHidden()
+                        .fixedSize()
                     }
-                }
-            }
-
-            Section("安全") {
-                Toggle("仅插电时保持", isOn: Binding(
-                    get: { state.settings.onlyWhileCharging },
-                    set: { v in var s = state.settings; s.onlyWhileCharging = v; state.updateSettings(s) }
-                ))
-                Picker("过热时", selection: Binding(
-                    get: { state.settings.thermalPolicy },
-                    set: { v in var s = state.settings; s.thermalPolicy = v; state.updateSettings(s) }
-                )) {
-                    Text("自动暂停").tag(ThermalPolicy.pause)
-                    Text("仅通知").tag(ThermalPolicy.notify)
-                    Text("忽略").tag(ThermalPolicy.ignore)
-                }
-                .pickerStyle(.segmented)
-                LowBatteryCutoffRow()
-            }
-
-            Section("日程") {
-                Toggle("按周计划定时开启合盖档", isOn: Binding(
-                    get: { state.scheduleEnabled },
-                    set: { state.setScheduleEnabled($0) }
-                ))
-                if state.scheduleEnabled {
-                    // The controls share one row; each hint is its own row.
-                    // A custom VStack row gets sized to its content's ideal
-                    // width, which wrapped the long hints well short of the
-                    // card — while bare Text rows (like the helper section's)
-                    // always get the full width. Hints are conditional and
-                    // rare — a rule that can't fire, a suspension, a missing
-                    // helper — never standing prose.
-                    ScheduleRuleRow()
-                    if state.schedule.crossesMidnight {
-                        ScheduleHintRow("窗口跨过午夜，持续到次日凌晨。")
+                    settingsRow("启动时恢复合盖档") {
+                        Toggle("", isOn: Binding(
+                            get: { state.settings.restoreLidTierOnLaunch },
+                            set: { v in var s = state.settings; s.restoreLidTierOnLaunch = v; state.updateSettings(s) }
+                        ))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
                     }
-                    if state.schedule.weekdayMask == 0
-                        || state.schedule.startMinute == state.schedule.endMinute {
-                        ScheduleHintRow("未选星期或起止相同，日程不会触发。")
-                    }
-                    if !state.helperInstalled {
-                        ScheduleHintRow("未安装 Helper，日程无法自动开启。")
-                    }
-                    if !state.batteryOnAC {
-                        ScheduleHintRow("未接通电源时，系统可能忽略定时唤醒。")
-                    }
-                }
-            }
-
-            Section("时段锁屏") {
-                Toggle("按时段自动修改锁屏时间", isOn: Binding(
-                    get: { state.lockScheduleEnabled },
-                    set: { state.setLockScheduleEnabled($0) }
-                ))
-                if state.lockScheduleEnabled {
-                    ForEach(state.lockScheduleRules.indices, id: \.self) { index in
-                        LockRuleRow(index: index)
-                    }
-                    Button {
-                        state.addLockRule()
-                    } label: {
-                        Label("添加时段", systemImage: "plus")
-                    }
-                    if state.lockScheduleRules.contains(where: \.isEmpty) {
-                        ScheduleHintRow("起止相同的时段不会触发。")
-                    }
-                    if LockSchedule.hasOverlappingRules(state.lockScheduleRules) {
-                        ScheduleHintRow("时段有重叠，排在前面的先生效。")
-                    }
-                    if !state.helperInstalled {
-                        ScheduleHintRow("未安装 Helper，时段锁屏无法自动写入。")
-                    }
-                    if let error = state.lockScheduleError {
-                        Text(error)
-                            .font(.callout)
-                            .foregroundStyle(.red)
-                            .frame(minWidth: SettingsView.preferredSize.width - 40, alignment: .leading)
-                    }
-                }
-            }
-
-            Section("网络") {
-                NetworkKeepAliveRow()
-            }
-
-            Section("后台 Helper") {
-                LabeledContent("状态") {
-                    HStack(spacing: 6) {
-                        Image(systemName: state.usingHelper ? "checkmark.shield.fill" : "exclamationmark.shield")
-                            .foregroundStyle(state.usingHelper ? .green : .orange)
-                        Text(state.usingHelper ? NSLocalizedString("已启用", comment: "helper status") : NSLocalizedString("未安装", comment: "helper status"))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                if !state.helperInstalled {
-                    Text("安装后切换档位不再询问管理员密码，并启用安全看门狗。")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                    Button(state.helperNeedsApproval ? NSLocalizedString("前往登录项批准", comment: "button") : NSLocalizedString("安装后台 Helper", comment: "button")) {
-                        state.installHelper()
-                    }
-                }
-            }
-
-            Section("关于") {
-                HStack(spacing: 12) {
-                    if let icon = NSApp.applicationIconImage {
-                        Image(nsImage: icon)
-                            .resizable()
-                            .frame(width: 48, height: 48)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("NightCat").font(.headline)
-                        Text("版本 \(state.appVersion)")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("检查更新") {
-                        UpdaterManager.shared.checkForUpdates()
-                    }
-                    .disabled(!UpdaterManager.shared.canCheckForUpdates)
-                }
-                if let email = state.licensedEmail {
-                    Text("已授权：\(email) · 感谢支持！")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                } else {
-                    HStack(alignment: .center, spacing: 14) {
-                        CatShape()
-                            .fill(Color.primary.opacity(0.85))
-                            .frame(width: 38, height: 34)
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("这只猫不设试用期，功能全开，永不过期。")
-                                .font(.callout)
-                            Text("如果它陪你跑通过通宵，请它喝杯咖啡吧。")
+                    Button("查看设置指南") { state.showOnboarding() }
+                    if languageChanged {
+                        HStack {
+                            Text("重启 NightCat 以应用语言更改。")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
-                            HStack {
-                                Button("请喝杯咖啡") {
-                                    LicenseManager.openPurchasePage()
-                                }
+                            Spacer()
+                            Button("立即重启") { state.relaunch() }
                                 .controlSize(.small)
-                                Button("输入 License…") {
-                                    licenseDraft = ""
-                                    licenseOutcome = nil
-                                    licenseInputShown = true
+                        }
+                    }
+                }
+
+                settingsSection("安全") {
+                    settingsRow("仅插电时保持") {
+                        Toggle("", isOn: Binding(
+                            get: { state.settings.onlyWhileCharging },
+                            set: { v in var s = state.settings; s.onlyWhileCharging = v; state.updateSettings(s) }
+                        ))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                    }
+                    settingsRow("过热时") {
+                        Picker("", selection: Binding(
+                            get: { state.settings.thermalPolicy },
+                            set: { v in var s = state.settings; s.thermalPolicy = v; state.updateSettings(s) }
+                        )) {
+                            Text("自动暂停").tag(ThermalPolicy.pause)
+                            Text("仅通知").tag(ThermalPolicy.notify)
+                            Text("忽略").tag(ThermalPolicy.ignore)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(maxWidth: 250)
+                    }
+                    LowBatteryCutoffRow()
+                }
+
+                settingsSection("日程") {
+                    settingsRow("按周计划定时开启合盖档") {
+                        Toggle("", isOn: Binding(
+                            get: { state.scheduleEnabled },
+                            set: { state.setScheduleEnabled($0) }
+                        ))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                    }
+                    if state.scheduleEnabled {
+                        ScheduleRuleRow()
+                        if state.schedule.crossesMidnight {
+                            ScheduleHintRow("窗口跨过午夜，持续到次日凌晨。")
+                        }
+                        if state.schedule.weekdayMask == 0
+                            || state.schedule.startMinute == state.schedule.endMinute {
+                            ScheduleHintRow("未选星期或起止相同，日程不会触发。")
+                        }
+                        if !state.helperInstalled {
+                            ScheduleHintRow("未安装 Helper，日程无法自动开启。")
+                        }
+                        if !state.batteryOnAC {
+                            ScheduleHintRow("未接通电源时，系统可能忽略定时唤醒。")
+                        }
+                    }
+                }
+
+                settingsSection("时段锁屏") {
+                    settingsRow("按时段自动修改锁屏时间") {
+                        Toggle("", isOn: Binding(
+                            get: { state.lockScheduleEnabled },
+                            set: { state.setLockScheduleEnabled($0) }
+                        ))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                    }
+                    if state.lockScheduleEnabled {
+                        ForEach(state.lockScheduleRules.indices, id: \.self) { index in
+                            LockRuleRow(index: index)
+                        }
+                        Button {
+                            state.addLockRule()
+                        } label: {
+                            Label("添加时段", systemImage: "plus")
+                        }
+                        if state.lockScheduleRules.contains(where: \.isEmpty) {
+                            ScheduleHintRow("起止相同的时段不会触发。")
+                        }
+                        if LockSchedule.hasOverlappingRules(state.lockScheduleRules) {
+                            ScheduleHintRow("时段有重叠，排在前面的先生效。")
+                        }
+                        if !state.helperInstalled {
+                            ScheduleHintRow("未安装 Helper，时段锁屏无法自动写入。")
+                        }
+                        if let error = state.lockScheduleError {
+                            Text(error)
+                                .font(.callout)
+                                .foregroundStyle(.red)
+                        }
+                    }
+                }
+
+                settingsSection("网络") {
+                    NetworkKeepAliveRow()
+                }
+
+                settingsSection("后台 Helper") {
+                    settingsRow("状态") {
+                        HStack(spacing: 6) {
+                            Image(systemName: state.usingHelper ? "checkmark.shield.fill" : "exclamationmark.shield")
+                                .foregroundStyle(state.usingHelper ? .green : .orange)
+                            Text(state.usingHelper ? NSLocalizedString("已启用", comment: "helper status") : NSLocalizedString("未安装", comment: "helper status"))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if !state.helperInstalled {
+                        Text("安装后切换档位不再询问管理员密码，并启用安全看门狗。")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                        Button(state.helperNeedsApproval ? NSLocalizedString("前往登录项批准", comment: "button") : NSLocalizedString("安装后台 Helper", comment: "button")) {
+                            state.installHelper()
+                        }
+                    }
+                }
+
+                settingsSection("关于") {
+                    HStack(spacing: 12) {
+                        if let icon = NSApp.applicationIconImage {
+                            Image(nsImage: icon)
+                                .resizable()
+                                .frame(width: 48, height: 48)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("NightCat").font(.headline)
+                            Text("版本 \(state.appVersion)")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("检查更新") {
+                            UpdaterManager.shared.checkForUpdates()
+                        }
+                        .disabled(!UpdaterManager.shared.canCheckForUpdates)
+                    }
+                    if let email = state.licensedEmail {
+                        Text("已授权：\(email) · 感谢支持！")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        HStack(alignment: .center, spacing: 14) {
+                            CatShape()
+                                .fill(Color.primary.opacity(0.85))
+                                .frame(width: 38, height: 34)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("这只猫不设试用期，功能全开，永不过期。")
+                                    .font(.callout)
+                                Text("如果它陪你跑通过通宵，请它喝杯咖啡吧。")
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                HStack {
+                                    Button("请喝杯咖啡") {
+                                        LicenseManager.openPurchasePage()
+                                    }
+                                    .controlSize(.small)
+                                    Button("输入 License…") {
+                                        licenseDraft = ""
+                                        licenseOutcome = nil
+                                        licenseInputShown = true
+                                    }
+                                    .controlSize(.small)
                                 }
-                                .controlSize(.small)
-                            }
-                            // The activation alert closes on click, so the
-                            // verdict surfaces here — failure text inside the
-                            // alert would never be seen.
-                            if let failure = licenseFailureMessage {
-                                Text(failure)
-                                    .font(.caption)
-                                    .foregroundStyle(.red)
+                                // The activation alert closes on click, so the
+                                // verdict surfaces here — failure text inside the
+                                // alert would never be seen.
+                                if let failure = licenseFailureMessage {
+                                    Text(failure)
+                                        .font(.caption)
+                                        .foregroundStyle(.red)
+                                }
                             }
                         }
                     }
                 }
             }
-            .alert("输入 License", isPresented: $licenseInputShown) {
-                TextField("粘贴购买后收到的 License Key", text: $licenseDraft)
-                Button("激活") {
-                    Task {
-                        // activateLicense itself ignores a second call while
-                        // one is in flight (double-tap before dismissal).
-                        licenseOutcome = await state.activateLicense(
-                            licenseDraft.trimmingCharacters(in: .whitespacesAndNewlines))
-                    }
-                }
-                .disabled(licenseDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button("取消", role: .cancel) { }
-            } message: {
-                Text("粘贴购买后 Gumroad 自动发来的 License Key（首次激活需联网）。")
-            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .formStyle(.grouped)
         .frame(width: Self.preferredSize.width, height: Self.preferredSize.height)
+        .alert("输入 License", isPresented: $licenseInputShown) {
+            TextField("粘贴购买后收到的 License Key", text: $licenseDraft)
+            Button("激活") {
+                Task {
+                    // activateLicense itself ignores a second call while
+                    // one is in flight (double-tap before dismissal).
+                    licenseOutcome = await state.activateLicense(
+                        licenseDraft.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+            }
+            .disabled(licenseDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("取消", role: .cancel) { }
+        } message: {
+            Text("粘贴购买后 Gumroad 自动发来的 License Key（首次激活需联网）。")
+        }
+    }
+
+    /// One grouped card: a small secondary header over a rounded container.
+    /// Replaces the grouped `Form`, whose inter-section spacing is fixed by
+    /// the system and far too airy for a 420pt window — a plain VStack gives
+    /// every gap an explicit value (16 between cards, 10 between rows,
+    /// 5 from header to card).
+    private func settingsSection<Content: View>(_ title: LocalizedStringKey,
+                                                @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 10) {
+                content()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 11)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+            )
+        }
+    }
+
+    /// Label-left, control-right — the grouped Form row look, spelled out
+    /// so it lives in the same controllable VStack as the custom rows.
+    private func settingsRow<Control: View>(_ title: LocalizedStringKey,
+                                            @ViewBuilder control: () -> Control) -> some View {
+        HStack(spacing: 12) {
+            Text(title)
+            Spacer(minLength: 12)
+            control()
+        }
     }
 
     /// Failure text for the inline row under the license buttons; `.licensed`
@@ -309,7 +372,6 @@ private struct LowBatteryCutoffRow: View {
                    onEditingChanged: commit)
                 .labelsHidden()
         }
-        .padding(.vertical, 4)
     }
 }
 
@@ -340,11 +402,17 @@ private struct NetworkKeepAliveRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Toggle("网络保活", isOn: Binding(
-                get: { state.settings.networkKeepAliveEnabled },
-                set: { v in var s = state.settings; s.networkKeepAliveEnabled = v; state.updateSettings(s) }
-            ))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Text("网络保活")
+                Spacer(minLength: 16)
+                Toggle("", isOn: Binding(
+                    get: { state.settings.networkKeepAliveEnabled },
+                    set: { v in var s = state.settings; s.networkKeepAliveEnabled = v; state.updateSettings(s) }
+                ))
+                .toggleStyle(.switch)
+                .labelsHidden()
+            }
 
             if state.settings.networkKeepAliveEnabled {
                 VStack(alignment: .leading, spacing: 4) {
@@ -372,7 +440,6 @@ private struct NetworkKeepAliveRow: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
-                .padding(.vertical, 4)
             }
         }
     }
@@ -417,7 +484,6 @@ private struct ScheduleRuleRow: View {
                     .accessibilityLabel(Text("结束时间"))
             }
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -504,15 +570,10 @@ private struct LockRuleRow: View {
             .fixedSize()
             .accessibilityLabel(Text("锁屏时间"))
         }
-        .padding(.vertical, 2)
     }
 }
 
-/// One hint line as a standalone row. The `minWidth` is load-bearing: the
-/// grouped Form sizes its whole column to the widest row *ideal*, which was
-/// the DatePicker row (~330pt) — leaving every card short of the window with
-/// the long hints wrapping early. Anchoring one row's ideal to the window's
-/// full content width widens the column for every row.
+/// One hint line as a standalone row inside a section card.
 private struct ScheduleHintRow: View {
     let text: LocalizedStringKey
 
@@ -524,7 +585,6 @@ private struct ScheduleHintRow: View {
         Text(text)
             .font(.callout)
             .foregroundStyle(.secondary)
-            .frame(minWidth: SettingsView.preferredSize.width - 40, alignment: .leading)
     }
 }
 
