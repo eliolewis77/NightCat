@@ -115,9 +115,6 @@ struct SettingsView: View {
                     set: { state.setLockScheduleEnabled($0) }
                 ))
                 if state.lockScheduleEnabled {
-                    if state.lockScheduleRules.isEmpty {
-                        ScheduleHintRow("还没有时段，添加后到点自动生效。")
-                    }
                     ForEach(state.lockScheduleRules.indices, id: \.self) { index in
                         LockRuleRow(index: index)
                     }
@@ -126,8 +123,6 @@ struct SettingsView: View {
                     } label: {
                         Label("添加时段", systemImage: "plus")
                     }
-                    ScheduleHintRow("到点的时段会修改系统的「关闭显示器时间」，时段结束后恢复原值。")
-                    ScheduleHintRow("时段重叠时，排在前面的先生效。")
                     if state.lockScheduleRules.contains(where: \.isEmpty) {
                         ScheduleHintRow("起止相同的时段不会触发。")
                     }
@@ -472,17 +467,17 @@ private struct LockRuleRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
+            HStack(spacing: 6) {
                 DatePicker("开始时间", selection: startBinding, displayedComponents: .hourAndMinute)
                     .labelsHidden()
                     .accessibilityLabel(Text("开始时间"))
-                Text("至")
+                Text("–")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 DatePicker("结束时间", selection: endBinding, displayedComponents: .hourAndMinute)
                     .labelsHidden()
                     .accessibilityLabel(Text("结束时间"))
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
                 Button(role: .destructive) {
                     if state.lockScheduleRules.indices.contains(index) {
                         state.removeLockRule(at: index)
@@ -493,18 +488,18 @@ private struct LockRuleRow: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel(Text("删除时段"))
             }
-            HStack(spacing: 6) {
-                Text("锁屏时间")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                Picker("锁屏时间", selection: minutesBinding) {
-                    ForEach(Self.minuteOptions, id: \.self) { minutes in
-                        Text(AutoOff.optionLabel(minutes: minutes)).tag(minutes)
-                    }
+            // The selected value carries the meaning — no standing label row.
+            Picker("锁屏时间", selection: minutesBinding) {
+                ForEach(Self.minuteOptions, id: \.self) { minutes in
+                    Text(String(format: NSLocalizedString("锁屏 %@", comment: "lock schedule rule timer option"),
+                                AutoOff.optionLabel(minutes: minutes)))
+                        .tag(minutes)
                 }
-                .pickerStyle(.menu)
-                .fixedSize()
             }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .fixedSize()
+            .accessibilityLabel(Text("锁屏时间"))
         }
         .padding(.vertical, 2)
     }

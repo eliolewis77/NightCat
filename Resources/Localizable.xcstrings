@@ -399,14 +399,6 @@
         }
       }
     },
-    "到点的时段会修改系统的「关闭显示器时间」，时段结束后恢复原值。" : {
-      "en" : {
-        "stringUnit" : {
-          "state" : "translated",
-          "value" : "An active segment rewrites the system’s display-off timer; the original value is restored afterwards."
-        }
-      }
-    },
     "前往登录项批准" : {
       "localizations" : {
         "en" : {
@@ -1076,14 +1068,6 @@
             "state" : "translated",
             "value" : "Schedule window ended; turned off automatically."
           }
-        }
-      }
-    },
-    "时段重叠时，排在前面的先生效。" : {
-      "en" : {
-        "stringUnit" : {
-          "state" : "translated",
-          "value" : "Overlapping segments: the one listed first wins."
         }
       }
     },
@@ -1867,14 +1851,6 @@
         }
       }
     },
-    "还没有时段，添加后到点自动生效。" : {
-      "en" : {
-        "stringUnit" : {
-          "state" : "translated",
-          "value" : "No segments yet — add one and it applies on schedule."
-        }
-      }
-    },
     "这只猫不设试用期，功能全开，永不过期。" : {
       "localizations" : {
         "en" : {
@@ -1951,6 +1927,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Lock the current tier"
+          }
+        }
+      }
+    },
+    "锁屏 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lock %@"
           }
         }
       }
