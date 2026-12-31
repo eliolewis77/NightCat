@@ -1071,6 +1071,14 @@
         }
       }
     },
+    "时段有重叠，排在前面的先生效。" : {
+      "en" : {
+        "stringUnit" : {
+          "state" : "translated",
+          "value" : "Segments overlap; the first listed one wins."
+        }
+      }
+    },
     "时段锁屏" : {
       "en" : {
         "stringUnit" : {
@@ -1649,16 +1657,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Custom"
-          }
-        }
-      }
-    },
-    "至" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "to"
           }
         }
       }

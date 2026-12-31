@@ -47,12 +47,8 @@ public struct LockScheduleRule: Equatable, Codable {
     /// "leave the segment now" and "enter the segment now" can never both be
     /// true at the same tick. Matches `WeeklySchedule.contains` semantics.
     public func contains(_ date: Date, calendar: Calendar = .current) -> Bool {
-        guard !isEmpty else { return false }
-        let minute = WeeklySchedule.minute(of: date, calendar: calendar)
-        if crossesMidnight {
-            return minute >= startMinute || minute < endMinute
-        }
-        return minute >= startMinute && minute < endMinute
+        LockSchedule.containsMinute(WeeklySchedule.minute(of: date, calendar: calendar),
+                                    in: self)
     }
 
     /// `22:00–07:00`-style range text for menu and hint rows.
@@ -95,14 +91,44 @@ public enum LockSchedule {
     /// The timer value that should hold at `now`: the first matching rule's
     /// `lockMinutes`, or nil when no rule matches (and the app should restore
     /// the user's original timer). Overlapping segments resolve to whichever
-    /// comes first in the list — the order the user arranged, stated in the
-    /// settings hints. `enabled == false` always yields nil.
+    /// comes first in list order — insertion order; there is no reorder UI,
+    /// and the settings warn when two rules actually overlap.
+    /// `enabled == false` always yields nil.
     public static func desiredLockMinutes(rules: [LockScheduleRule],
                                           enabled: Bool,
                                           now: Date,
                                           calendar: Calendar = .current) -> Int? {
         guard enabled else { return nil }
         return rules.first { $0.contains(now, calendar: calendar) }?.lockMinutes
+    }
+
+    /// Whether a minute-of-day falls inside `rule`'s segment — the same
+    /// half-open `[start, end)` semantics as `contains(_:calendar:)`,
+    /// expressed directly in minutes so overlap checks need no dates.
+    static func containsMinute(_ minute: Int, in rule: LockScheduleRule) -> Bool {
+        guard !rule.isEmpty else { return false }
+        if rule.crossesMidnight {
+            return minute >= rule.startMinute || minute < rule.endMinute
+        }
+        return minute >= rule.startMinute && minute < rule.endMinute
+    }
+
+    /// Whether any two non-empty rules cover at least one common
+    /// minute-of-day. Decided by scanning all 1440 minutes — exact under the
+    /// half-open semantics, and cheap enough to run on every settings render.
+    /// The UI shows a warning only when this is true, so the "first rule
+    /// wins" tie-break is never silently load-bearing.
+    public static func hasOverlappingRules(_ rules: [LockScheduleRule]) -> Bool {
+        let active = rules.filter { !$0.isEmpty }
+        guard active.count > 1 else { return false }
+        for minute in 0..<1440 {
+            var matched = 0
+            for rule in active where containsMinute(minute, in: rule) {
+                matched += 1
+                if matched > 1 { return true }
+            }
+        }
+        return false
     }
 
     /// The pmset argv for this request. nil means "refuse": anything outside

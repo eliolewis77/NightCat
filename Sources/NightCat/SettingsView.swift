@@ -126,6 +126,9 @@ struct SettingsView: View {
                     if state.lockScheduleRules.contains(where: \.isEmpty) {
                         ScheduleHintRow("起止相同的时段不会触发。")
                     }
+                    if LockSchedule.hasOverlappingRules(state.lockScheduleRules) {
+                        ScheduleHintRow("时段有重叠，排在前面的先生效。")
+                    }
                     if !state.helperInstalled {
                         ScheduleHintRow("未安装 Helper，时段锁屏无法自动写入。")
                     }
@@ -406,7 +409,7 @@ private struct ScheduleRuleRow: View {
                 DatePicker("开始时间", selection: startBinding, displayedComponents: .hourAndMinute)
                     .labelsHidden()
                     .accessibilityLabel(Text("开始时间"))
-                Text("至")
+                Text("–")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 DatePicker("结束时间", selection: endBinding, displayedComponents: .hourAndMinute)

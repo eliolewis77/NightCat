@@ -59,14 +59,52 @@ final class LockScheduleTests: XCTestCase {
             LockScheduleRule(startMinute: 0, endMinute: 1439, lockMinutes: 60),
             LockScheduleRule(startMinute: 12 * 60, endMinute: 13 * 60, lockMinutes: 5),
         ]
-        // Overlapping at 12:30: the earlier entry in the list wins — the
-        // order the user arranged, not the narrowest or the latest.
+        // Overlapping at 12:30: the earlier entry in the list wins —
+        // insertion order (no reorder UI), not the narrowest or the latest.
         XCTAssertEqual(LockSchedule.desiredLockMinutes(rules: rules, enabled: true,
                                                        now: date(hour: 12, minute: 30)),
                        60)
         XCTAssertEqual(LockSchedule.desiredLockMinutes(rules: rules.reversed(), enabled: true,
                                                        now: date(hour: 12, minute: 30)),
                        5)
+    }
+
+    // MARK: Overlap detection
+
+    func testHasOverlappingRulesDetectsTrueOverlap() {
+        let rules = [
+            LockScheduleRule(startMinute: 9 * 60, endMinute: 18 * 60, lockMinutes: 30),
+            LockScheduleRule(startMinute: 12 * 60, endMinute: 13 * 60, lockMinutes: 5),
+        ]
+        XCTAssertTrue(LockSchedule.hasOverlappingRules(rules))
+    }
+
+    func testTouchingBoundariesDoNotCountAsOverlap() {
+        // Half-open segments that share only a boundary minute never both
+        // contain it, so they are not "overlapping" for the warning.
+        let rules = [
+            LockScheduleRule(startMinute: 9 * 60, endMinute: 18 * 60, lockMinutes: 30),
+            LockScheduleRule(startMinute: 18 * 60, endMinute: 23 * 60, lockMinutes: 5),
+        ]
+        XCTAssertFalse(LockSchedule.hasOverlappingRules(rules))
+    }
+
+    func testCrossMidnightOverlapIsDetected() {
+        // 22:00–07:00 wraps past midnight and covers 00:00–07:00.
+        let rules = [
+            LockScheduleRule(startMinute: 22 * 60, endMinute: 7 * 60, lockMinutes: 30),
+            LockScheduleRule(startMinute: 0, endMinute: 6 * 60, lockMinutes: 5),
+        ]
+        XCTAssertTrue(LockSchedule.hasOverlappingRules(rules))
+    }
+
+    func testEmptyAndSingletonRuleListsNeverOverlap() {
+        XCTAssertFalse(LockSchedule.hasOverlappingRules([]))
+        XCTAssertFalse(LockSchedule.hasOverlappingRules([LockScheduleRule.default]))
+        // Zero-length segments never fire, so they can't overlap anything —
+        // even two of them at the same time of day.
+        let empty = LockScheduleRule(startMinute: 600, endMinute: 600, lockMinutes: 5)
+        XCTAssertFalse(LockSchedule.hasOverlappingRules([empty, empty]))
     }
 
     // MARK: Helper write domain
